@@ -16,7 +16,6 @@ use DtmClient\Exception\FailureException;
 use DtmClient\Exception\UnsupportedException;
 use Google\Protobuf\GPBEmpty;
 use Google\Protobuf\Internal\Message;
-use GuzzleHttp\Psr7\Response;
 
 class Msg extends AbstractTransaction
 {
@@ -34,6 +33,12 @@ class Msg extends AbstractTransaction
             $gid = $this->generateGid();
         }
         TransContext::init($gid, TransType::MSG, '');
+    }
+
+    public function addTopic(string $action, $payload)
+    {
+        $action = sprintf('topic://%s', $action);
+        $this->add($action, $payload);
     }
 
     public function add(string $action, $payload)
@@ -64,6 +69,11 @@ class Msg extends AbstractTransaction
         return $this->api->submit(TransContext::toArray());
     }
 
+    public function doAndSubmitDB(string $queryPrepared, callable $businessCall)
+    {
+        $this->doAndSubmit($queryPrepared, fn () => $this->barrier->call($businessCall));
+    }
+
     public function doAndSubmit(string $queryPrepared, callable $businessCall)
     {
         $this->barrier->barrierFrom(TransType::MSG, TransContext::getGid(), '00', 'msg');
@@ -81,6 +91,14 @@ class Msg extends AbstractTransaction
             $this->queryPrepared($queryPrepared);
             throw $exception;
         }
+    }
+
+    public function subscribe(string $topic, string $url, string $remark = '')
+    {
+        $body['topic'] = $topic;
+        $body['url'] = $url;
+        $body['remark'] = $remark;
+        return $this->api->subscribe($body);
     }
 
     protected function queryPrepared(string $queryPrepared)
