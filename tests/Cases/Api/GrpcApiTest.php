@@ -9,12 +9,19 @@ declare(strict_types=1);
 namespace DtmClientTest\Cases\Api;
 
 use DtmClient\Api\GrpcApi;
+use DtmClient\Api\RequestBranch;
+use DtmClient\Exception\FailureException;
+use DtmClient\Exception\OngoingException;
 use DtmClient\Grpc\GrpcClientManager;
+use DtmClient\Grpc\Message\DtmRequest;
 use DtmClient\Grpc\Message\DtmTransOptions;
+use DtmClient\Grpc\UniversalGrpcClient;
 use DtmClientTest\Cases\AbstractTestCase;
+use Google\Protobuf\GPBEmpty;
 use Hyperf\Context\ApplicationContext;
 use Hyperf\Contract\ConfigInterface;
 use Hyperf\Coroutine\Channel\Pool as ChannelPool;
+use Hyperf\Grpc\StatusCode;
 use Hyperf\GrpcClient\BaseClient;
 use Mockery;
 use Psr\Container\ContainerInterface;
@@ -47,13 +54,49 @@ class GrpcApiTest extends AbstractTestCase
         $options = $ref->invoke($grpcApi, [
             'wait_result' => true,
             'retry_interval' => 15,
+            'request_timeout' => 8,
+            'retry_limit' => 3,
         ]);
 
         $this->assertInstanceOf(DtmTransOptions::class, $options);
         $this->assertTrue($options->getWaitResult());
         $this->assertSame(15, (int) $options->getRetryInterval());
+        $this->assertSame(8, (int) $options->getRequestTimeout());
+        $this->assertSame(3, (int) $options->getRetryLimit());
+
+        $reqRef = new \ReflectionMethod($grpcApi, 'transferToRequest');
+        $reqRef->setAccessible(true);
+        /** @var DtmRequest $req */
+        $req = $reqRef->invoke($grpcApi, ['gid' => 'g1', 'rollback_reason' => '库存不足']);
+        $this->assertSame('库存不足', $req->getRollbackReason());
 
         $this->assertNull($ref->invoke($grpcApi, ['gid' => 'only-gid']));
+    }
+
+    public function testTransRequestBranchRecognizesOfficialGrpcStatusCodes()
+    {
+        $config = Mockery::mock(ConfigInterface::class);
+        $client = Mockery::mock(UniversalGrpcClient::class);
+        $client->shouldReceive('invoke')->once()->andReturn(['FAILURE', StatusCode::ABORTED, null]);
+        $client->shouldReceive('invoke')->once()->andReturn(['ONGOING', StatusCode::FAILED_PRECONDITION, null]);
+
+        $manager = Mockery::mock(GrpcClientManager::class);
+        $manager->shouldReceive('getClient')->with('127.0.0.1:9503')->andReturn($client);
+
+        $grpcApi = new GrpcApi($config, $manager);
+        $rb = new RequestBranch();
+        $rb->url = '127.0.0.1:9503/pkg.Svc/Method';
+        $rb->grpcArgument = new GPBEmpty();
+
+        try {
+            $grpcApi->transRequestBranch($rb);
+            $this->fail('Expected FailureException for StatusCode::ABORTED');
+        } catch (FailureException) {
+            $this->assertTrue(true);
+        }
+
+        $this->expectException(OngoingException::class);
+        $grpcApi->transRequestBranch($rb);
     }
 
     protected function createGrpcApi(): GrpcApi

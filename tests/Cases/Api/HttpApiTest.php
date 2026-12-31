@@ -104,6 +104,33 @@ class HttpApiTest extends AbstractTestCase
         $this->assertSame('https://dtm.example.com:36789/api/dtmsvr', $query['dtm']);
     }
 
+    public function testResultAvoidsFalsePositivesAndProtectsNonSeekableStream()
+    {
+        // 普通业务 JSON 包含 FAILURE/ONGOING 单词但不含 dtm_result 字段，不应误判
+        $bizResp = new Response(200, [], json_encode(['code' => 0, 'remark' => 'no FAILURE, task ONGOING']));
+        $this->assertTrue(\DtmClient\Constants\Result::isSuccess($bizResp));
+        $this->assertFalse(\DtmClient\Constants\Result::isFailure($bizResp));
+        $this->assertFalse(\DtmClient\Constants\Result::isOngoing($bizResp));
+
+        // 425 ONGOING 不应被误判为 DUPLICATED
+        $ongoingResp = new Response(425, [], 'ONGOING');
+        $this->assertTrue(\DtmClient\Constants\Result::isOngoing($ongoingResp));
+        $this->assertFalse(\DtmClient\Constants\Result::isErrDuplicated($ongoingResp));
+
+        // 含 DUPLICATED 才判为重复
+        $dupResp = new Response(425, [], 'DUPLICATED');
+        $this->assertTrue(\DtmClient\Constants\Result::isErrDuplicated($dupResp));
+
+        // 不可 seek 的响应流不被消费
+        $stream = Mockery::mock(\Psr\Http\Message\StreamInterface::class);
+        $stream->shouldReceive('isSeekable')->andReturn(false);
+        $stream->shouldNotReceive('getContents');
+        $nonSeekResp = Mockery::mock(\Psr\Http\Message\ResponseInterface::class);
+        $nonSeekResp->shouldReceive('getStatusCode')->andReturn(200);
+        $nonSeekResp->shouldReceive('getBody')->andReturn($stream);
+        $this->assertTrue(\DtmClient\Constants\Result::isSuccess($nonSeekResp));
+    }
+
     protected function createHttpApi(array $responses, string $server = '127.0.0.1', int $port = 36789, array &$history = []): HttpApi
     {
         $config = Mockery::mock(ConfigInterface::class);

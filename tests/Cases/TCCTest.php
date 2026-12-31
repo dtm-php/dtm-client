@@ -63,6 +63,24 @@ class TCCTest extends AbstractTestCase
         $this->assertSame(1, TransContext::get(static::class . 'globalTransaction'));
     }
 
+    public function testGlobalTransactionDoesNotMaskOriginalExceptionWhenAbortFails()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $branchIdGenerator = \Mockery::mock(BranchIdGeneratorInterface::class);
+
+        $api->shouldReceive('prepare')->once()->andReturnTrue();
+        $api->shouldReceive('abort')->once()->andThrow(new \RuntimeException('abort 网络超时'));
+        $api->shouldNotReceive('submit');
+
+        $tcc = new TCC($api, $branchIdGenerator);
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('业务原始错误');
+        $tcc->globalTransaction(function () {
+            throw new \LogicException('业务原始错误');
+        }, 'GidAbortFail');
+    }
+
     public function testCallBranchUseJsonRpcProtocol()
     {
         $api = \Mockery::mock(ApiInterface::class);

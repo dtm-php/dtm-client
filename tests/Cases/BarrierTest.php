@@ -104,4 +104,19 @@ class BarrierTest extends AbstractTestCase
         $this->expectException(FailureException::class);
         $barrier->queryPrepared(TransType::MSG, 'gid-empty');
     }
+
+    public function testBarrierFromRejectsControlCharactersWithoutSilentMutation()
+    {
+        $configInterface = $this->createMock(ConfigInterface::class);
+        $configInterface->method('get')->willReturn(Protocol::HTTP);
+
+        $barrier = new Barrier(
+            $configInterface,
+            $this->createMock(MySqlBarrier::class),
+            $this->createMock(DbBarrier::class)
+        );
+
+        $this->expectException(\DtmClient\Exception\DtmException::class);
+        $barrier->barrierFrom(TransType::TCC, "gid\r\ninjected", '01', 'try');
+    }
 }

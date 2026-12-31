@@ -256,6 +256,46 @@ class XATest extends AbstractTestCase
         ], $executedSql);
     }
 
+    public function testDtmImpUsesConfiguredBarrierTableName()
+    {
+        $config = \Mockery::mock(ConfigInterface::class);
+        $config->shouldReceive('get')->with('dtm.barrier.db.table', 'barrier')->andReturn('dtm_barrier.custom_barrier');
+
+        $dbTransaction = \Mockery::mock(DBTransactionInterface::class);
+        $dbTransaction->shouldReceive('xaExec')->once()->with("XA rollback 'gid-t-01'")->andReturn(0);
+        $dbTransaction->shouldReceive('xaExecute')->once()->with(
+            'INSERT IGNORE INTO dtm_barrier.custom_barrier (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)',
+            [TransType::XA, 'gid-t', '01', Operation::ACTION, '01', Branch::BranchRollback]
+        )->andReturn(1);
+
+        TransContext::init('gid-t', TransType::XA, '01');
+        $dtmImp = new DtmImp(new MySqlDBSpecial(), $dbTransaction, $config);
+        $this->assertTrue($dtmImp->xaHandlePhase2('gid-t', '01', Branch::BranchRollback));
+    }
+
+    public function testGlobalTransactionSetsRollbackReasonAndIgnoresAbortFailure()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $barrier = \Mockery::mock(Barrier::class);
+        $branchIdGenerator = \Mockery::mock(BranchIdGeneratorInterface::class);
+        $dtmImp = \Mockery::mock(DtmImp::class);
+        $dbTransaction = \Mockery::mock(DBTransactionInterface::class);
+
+        $api->shouldReceive('prepare')->once()->andReturnTrue();
+        $api->shouldReceive('abort')->once()->andReturnUsing(function (array $body) {
+            $this->assertSame('XA 业务失败', $body['rollback_reason'] ?? null);
+            throw new RuntimeException('abort 网络超时');
+        });
+        $api->shouldNotReceive('submit');
+
+        $xa = new XA($api, $barrier, $branchIdGenerator, $dtmImp, $dbTransaction);
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('XA 业务失败');
+        $xa->globalTransaction('gid-xa-abort', function () {
+            throw new \LogicException('XA 业务失败');
+        });
+    }
+
     protected function cleanTransContext()
     {
         // Clean TransContext

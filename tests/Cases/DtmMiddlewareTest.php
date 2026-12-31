@@ -17,6 +17,7 @@ use DtmClient\Middleware\DtmMiddleware;
 use FastRoute\Dispatcher;
 use Hyperf\Contract\ConfigInterface;
 use Hyperf\Contract\StdoutLoggerInterface;
+use Hyperf\Grpc\StatusCode;
 use Hyperf\HttpMessage\Server\Request as Psr7Request;
 use Hyperf\HttpMessage\Server\Response as Psr7Response;
 use Hyperf\HttpMessage\Stream\SwooleStream;
@@ -96,7 +97,53 @@ class DtmMiddlewareTest extends AbstractTestCase
         $this->assertSame(425, $respOngoing->getStatusCode());
     }
 
-    protected function runMiddleware(Barrier $barrier, callable $handlerCallback, ?StdoutLoggerInterface $logger = null): ResponseInterface
+    public function testHttpProtocolDoesNotExtractTransParamsFromParsedBody()
+    {
+        $barrier = Mockery::mock(Barrier::class);
+        $barrier->shouldNotReceive('barrierFrom');
+
+        $config = Mockery::mock(ConfigInterface::class);
+        $config->shouldReceive('get')->with('dtm.protocol')->andReturn(Protocol::HTTP);
+        $logger = Mockery::mock(StdoutLoggerInterface::class);
+
+        $middleware = new DtmMiddleware($barrier, new Psr7Response(), $config, $logger);
+        $request = (new Psr7Request('POST', new Uri('http://127.0.0.1/biz')))
+            ->withParsedBody([
+                'trans_type' => 'tcc',
+                'gid' => 'biz-gid-1',
+                'branch_id' => '01',
+                'op' => 'try',
+            ]);
+
+        $handler = new class() implements RequestHandlerInterface {
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return (new Psr7Response())->withStatus(200)->withBody(new SwooleStream('biz-ok'));
+            }
+        };
+
+        $resp = $middleware->process($request, $handler);
+        $this->assertSame('biz-ok', (string) $resp->getBody());
+    }
+
+    public function testGrpcUsesStandardAbortedAndFailedPreconditionStatusCodes()
+    {
+        $barrierFail = Mockery::mock(Barrier::class);
+        $barrierFail->shouldReceive('barrierFrom')->once();
+        $barrierFail->shouldReceive('call')->once()->andThrow(new FailureException());
+        $respFail = $this->runMiddleware($barrierFail, fn () => new Psr7Response(), null, 'application/grpc');
+        $this->assertSame(200, $respFail->getStatusCode());
+        $this->assertSame((string) StatusCode::ABORTED, $respFail->getTrailer('grpc-status'));
+
+        $barrierOngoing = Mockery::mock(Barrier::class);
+        $barrierOngoing->shouldReceive('barrierFrom')->once();
+        $barrierOngoing->shouldReceive('call')->once()->andThrow(new OngingException());
+        $respOngoing = $this->runMiddleware($barrierOngoing, fn () => new Psr7Response(), null, 'application/grpc');
+        $this->assertSame(200, $respOngoing->getStatusCode());
+        $this->assertSame((string) StatusCode::FAILED_PRECONDITION, $respOngoing->getTrailer('grpc-status'));
+    }
+
+    protected function runMiddleware(Barrier $barrier, callable $handlerCallback, ?StdoutLoggerInterface $logger = null, string $contentType = 'application/json'): ResponseInterface
     {
         $config = Mockery::mock(ConfigInterface::class);
         $config->shouldReceive('get')->with('dtm.barrier.apply', [])->andReturn(['DummyCtrl::action']);
@@ -106,6 +153,7 @@ class DtmMiddlewareTest extends AbstractTestCase
         $middleware = new DtmMiddleware($barrier, new Psr7Response(), $config, $logger);
 
         $request = (new Psr7Request('POST', new Uri('http://127.0.0.1/test')))
+            ->withAddedHeader('content-type', $contentType)
             ->withQueryParams([
                 'trans_type' => 'tcc',
                 'gid' => 'gid-mw-1',
