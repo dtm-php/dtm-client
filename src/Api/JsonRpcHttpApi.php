@@ -18,9 +18,9 @@ use DtmClient\Exception\UnsupportedException;
 use DtmClient\JsonRpc\DtmPathGenerator;
 use DtmClient\JsonRpc\JsonRpcClientManager;
 use DtmClient\TransContext;
-use GuzzleHttp\Client;
 use Hyperf\Contract\ConfigInterface;
 use Hyperf\RpcClient\AbstractServiceClient;
+use Hyperf\RpcClient\Client;
 use Psr\Container\ContainerInterface;
 
 class JsonRpcHttpApi extends AbstractServiceClient implements ApiInterface
@@ -124,7 +124,9 @@ class JsonRpcHttpApi extends AbstractServiceClient implements ApiInterface
         }
 
         if (! Result::isSuccess($response)) {
-            throw new RequestException($response->getReasonPhrase(), $response->getStatusCode());
+            $message = is_array($response) ? ($response['error']['message'] ?? 'JsonRpc request failed') : 'JsonRpc request failed';
+            $code = is_array($response) ? (int) ($response['error']['code'] ?? 0) : 0;
+            throw new RequestException((string) $message, $code);
         }
 
         return $response['result'];
