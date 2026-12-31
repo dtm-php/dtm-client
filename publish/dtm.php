@@ -20,6 +20,7 @@ return [
         'db' => [
             'type' => DbType::MySQL,
             // 'type' => DbType::DB,
+            'table' => 'barrier',
         ],
         'apply' => [],
     ],

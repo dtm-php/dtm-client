@@ -15,15 +15,21 @@ use DtmClient\Constants\TransType;
 use DtmClient\DbTransaction\DBTransactionInterface;
 use DtmClient\Exception\DuplicatedException;
 use DtmClient\Exception\FailureException;
+use DtmClient\Exception\InvalidArgumentException;
+use DtmClient\Exception\OngingException;
+use Hyperf\Contract\ConfigInterface;
 use Psr\Http\Message\ResponseInterface;
 
 class MySqlBarrier implements BarrierInterface
 {
     protected DBTransactionInterface $DBTransaction;
 
-    public function __construct(DBTransactionInterface $DBTransaction)
+    protected ?ConfigInterface $config;
+
+    public function __construct(DBTransactionInterface $DBTransaction, ?ConfigInterface $config = null)
     {
         $this->DBTransaction = $DBTransaction;
+        $this->config = $config;
     }
 
     public function call(callable $businessCall): bool
@@ -56,15 +62,20 @@ class MySqlBarrier implements BarrierInterface
 
             if (
                 ($op == Operation::BRANCH_CANCEL || $op == Operation::BRANCH_COMPENSATE || $op == Operation::ROLLBACK) && $originAffected > 0 // null compensate
-                || $currentAffected == 0// repeated request or dangled request
+                || $currentAffected == 0 // repeated request or dangled request
             ) {
                 $this->DBTransaction->commit();
                 return true;
             }
 
             $response = $businessCall();
-            if ($response instanceof ResponseInterface && $response->getStatusCode() !== Result::SUCCESS_STATUS) {
-                throw new FailureException();
+            if ($response instanceof ResponseInterface) {
+                if (Result::isOngoing($response)) {
+                    throw new OngingException();
+                }
+                if (Result::isFailure($response) || $response->getStatusCode() !== Result::SUCCESS_STATUS) {
+                    throw new FailureException();
+                }
             }
 
             $this->DBTransaction->commit();
@@ -76,34 +87,56 @@ class MySqlBarrier implements BarrierInterface
         }
     }
 
+    public function queryPrepared(string $transType, string $gid): bool
+    {
+        $table = $this->getBarrierTableName();
+        $this->DBTransaction->execute(
+            sprintf('INSERT IGNORE INTO %s (trans_type, gid, branch_id, op, barrier_id, reason) values(?,?,?,?,?,?)', $table),
+            [$transType, $gid, Branch::MsgDoBranch0, Branch::MsgDoOp, Branch::MsgDoBarrier1, Operation::ROLLBACK]
+        );
+
+        $rows = $this->DBTransaction->query(
+            sprintf('select reason from %s where gid=? and branch_id=? and op=? and barrier_id=? limit 1', $table),
+            [$gid, Branch::MsgDoBranch0, Branch::MsgDoOp, Branch::MsgDoBarrier1]
+        );
+
+        $reason = is_array($rows) && isset($rows[0]) ? $this->extractReason($rows[0]) : null;
+        if ($reason === null || $reason === Operation::ROLLBACK) {
+            throw new FailureException();
+        }
+        return true;
+    }
+
     protected function insertBarrier(string $transType, string $gid, string $branchId, string $op, string $barrierID, string $reason): int
     {
         if (empty($op)) {
             return 0;
         }
 
+        $table = $this->getBarrierTableName();
         return $this->DBTransaction->execute(
-            'INSERT IGNORE INTO `barrier` (trans_type, gid, branch_id, op, barrier_id, reason) values(?,?,?,?,?,?)',
+            sprintf('INSERT IGNORE INTO %s (trans_type, gid, branch_id, op, barrier_id, reason) values(?,?,?,?,?,?)', $table),
             [$transType, $gid, $branchId, $op, $barrierID, $reason]
         );
     }
 
-
-    public function queryPrepared(string $transType, string $gid): bool
+    protected function getBarrierTableName(): string
     {
-        $this->DBTransaction->execute(
-            'INSERT IGNORE INTO `barrier` (trans_type, gid, branch_id, op, barrier_id, reason) values(?,?,?,?,?,?)',
-            [$transType, $gid, Branch::MsgDoBranch0, Branch::MsgDoOp, Branch::MsgDoBarrier1, Operation::ROLLBACK]
-        );
-
-        $reason = $this->DBTransaction->query(
-            'select reason from `barrier` where gid=? and branch_id=? and op=? and barrier_id=? limit 1',
-            [$gid, Branch::MsgDoBranch0, Branch::MsgDoOp, Branch::MsgDoBarrier1]
-        )[0];
-
-        if ($reason->reason == Operation::ROLLBACK) {
-            throw new FailureException();
+        $table = (string) ($this->config?->get('dtm.barrier.db.table', 'barrier') ?? 'barrier');
+        if (! preg_match('/^[a-zA-Z0-9_\.]+$/', $table)) {
+            throw new InvalidArgumentException(sprintf('Invalid barrier table name: %s', $table));
         }
-        return true;
+        return $table;
+    }
+
+    protected function extractReason(mixed $row): ?string
+    {
+        if (is_array($row)) {
+            return isset($row['reason']) ? (string) $row['reason'] : null;
+        }
+        if (is_object($row) && isset($row->reason)) {
+            return (string) $row->reason;
+        }
+        return null;
     }
 }
