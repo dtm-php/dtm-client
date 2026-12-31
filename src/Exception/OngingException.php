@@ -8,11 +8,9 @@ declare(strict_types=1);
  */
 namespace DtmClient\Exception;
 
-use DtmClient\Constants\Result;
-
-class OngingException extends RequestException
+/**
+ * @deprecated 请使用拼写正确的 OngoingException，保留此类以向下兼容
+ */
+class OngingException extends OngoingException
 {
-    public $message = Result::ONGOING;
-
-    public $code = Result::ONGOING_STATUS;
 }
