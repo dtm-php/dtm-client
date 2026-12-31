@@ -47,9 +47,14 @@ class DtmMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $queryParams = $request->getQueryParams();
-        $parsedBody = $request->getParsedBody();
-        $params = array_merge(is_array($parsedBody) ? $parsedBody : [], $queryParams);
+        $params = $request->getQueryParams();
+        // 仅在 JSON-RPC 协议且 Query 为空时才从请求体提取事务参数，避免普通 HTTP 业务 POST 请求误触发 Barrier
+        if (empty($params) && $this->config->get('dtm.protocol') === Protocol::JSONRPC_HTTP) {
+            $parsedBody = $request->getParsedBody();
+            if (is_array($parsedBody)) {
+                $params = $parsedBody;
+            }
+        }
         $headers = $request->getHeaders();
         $transType = $headers['dtm-trans_type'][0] ?? $params['trans_type'] ?? null;
         $gid = $headers['dtm-gid'][0] ?? $params['gid'] ?? null;
@@ -152,9 +157,11 @@ class DtmMiddleware implements MiddlewareInterface
                 ->withAddedHeader('Content-Type', 'application/json')
                 ->withBody(new SwooleStream(json_encode(['dtm_result' => Result::SUCCESS])));
         } catch (OngingException $ongingException) {
-            return $this->buildErrorResponse($response, $isGrpc, $ongingException->getCode(), $ongingException->getMessage(), $ongingException->getCode());
+            // 对齐官方 dtmgrpc：Ongoing 对应 gRPC FailedPrecondition (9)
+            return $this->buildErrorResponse($response, $isGrpc, $ongingException->getCode(), $ongingException->getMessage(), StatusCode::FAILED_PRECONDITION);
         } catch (FailureException $failureException) {
-            return $this->buildErrorResponse($response, $isGrpc, $failureException->getCode(), $failureException->getMessage(), $failureException->getCode());
+            // 对齐官方 dtmgrpc：Failure 对应 gRPC Aborted (10)
+            return $this->buildErrorResponse($response, $isGrpc, $failureException->getCode(), $failureException->getMessage(), StatusCode::ABORTED);
         } catch (\Throwable $throwable) {
             $this->logger->error((string) $throwable);
             // 对齐官方 dtmcli::Result2HttpJSON：未知异常返回 HTTP 500，交由 DTM 按退避策略重试
