@@ -39,12 +39,16 @@ class TCC extends AbstractTransaction
     public function globalTransaction(callable $callback, ?string $gid = null)
     {
         $this->init($gid);
+        $this->api->prepare(TransContext::toArray());
         try {
-            $this->api->prepare(TransContext::toArray());
             $callback($this);
         } catch (\Throwable $throwable) {
             TransContext::setRollbackReason($throwable->getMessage());
-            $this->api->abort(TransContext::toArray());
+            try {
+                $this->api->abort(TransContext::toArray());
+            } catch (\Throwable) {
+                // abort 失败由 DTM Server 超时回滚兜底，避免覆盖业务原始异常
+            }
             throw $throwable;
         }
         $this->api->submit(TransContext::toArray());
