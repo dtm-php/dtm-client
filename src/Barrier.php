@@ -37,10 +37,10 @@ class Barrier
 
     public function barrierFrom(string $transType, string $gid, string $branchId, string $op, ?string $phase2Url = null, ?string $dtm = null)
     {
-        $transType = $this->escapeParam($transType);
-        $gid = $this->escapeParam($gid);
-        $branchId = $this->escapeParam($branchId);
-        $op = $this->escapeParam($op);
+        $this->assertValidParam($transType, 'transType');
+        $this->assertValidParam($gid, 'gid');
+        $this->assertValidParam($branchId, 'branchId');
+        $this->assertValidParam($op, 'op');
 
         TransContext::setTransType($transType);
         TransContext::setGid($gid);
@@ -93,9 +93,11 @@ class Barrier
         }
     }
 
-    protected function escapeParam(string $value): string
+    protected function assertValidParam(string $value, string $field): void
     {
-        return str_replace(["\r", "\n", ';'], '', $value);
+        if (strpbrk($value, "\r\n") !== false) {
+            throw new DtmException(sprintf('Invalid transaction %s containing control characters', $field));
+        }
     }
 
 

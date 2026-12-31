@@ -12,7 +12,9 @@ use DtmClient\Constants\Branch;
 use DtmClient\Constants\Operation;
 use DtmClient\DBSpecial\DBSpecialInterface;
 use DtmClient\DbTransaction\DBTransactionInterface;
+use DtmClient\Exception\InvalidArgumentException;
 use DtmClient\Exception\RuntimeException;
+use Hyperf\Contract\ConfigInterface;
 use PDOException;
 
 class DtmImp
@@ -21,10 +23,13 @@ class DtmImp
 
     protected DBTransactionInterface $dbTransaction;
 
-    public function __construct(DBSpecialInterface $DBSpecial, DBTransactionInterface $dbTransaction)
+    protected ?ConfigInterface $config;
+
+    public function __construct(DBSpecialInterface $DBSpecial, DBTransactionInterface $dbTransaction, ?ConfigInterface $config = null)
     {
         $this->DBSpecial = $DBSpecial;
         $this->dbTransaction = $dbTransaction;
+        $this->config = $config;
     }
 
     /**
@@ -45,8 +50,9 @@ class DtmImp
 
         if ($op == Branch::BranchRollback) {
             // rollback insert a row after prepare. no-error means prepare has finished.
+            $table = $this->getBarrierTableName();
             $this->dbTransaction->xaExecute(
-                'INSERT IGNORE INTO barrier (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)',
+                sprintf('INSERT IGNORE INTO %s (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)', $table),
                 [TransContext::getTransType(), $gid, $branchId, Operation::ACTION, '01', $op]
             );
         }
@@ -66,7 +72,8 @@ class DtmImp
         $ended = false;
         try {
             // prepare and rollback both insert a row
-            $sql = 'INSERT IGNORE INTO barrier (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)';
+            $table = $this->getBarrierTableName();
+            $sql = sprintf('INSERT IGNORE INTO %s (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)', $table);
             $result = $this->dbTransaction->xaExecute($sql, [TransContext::getTransType(), TransContext::getGid(), TransContext::getBranchId(), Operation::ACTION, '01', Operation::ACTION]);
             if (! $result) {
                 throw new RuntimeException($sql . ' execute error');
@@ -106,5 +113,14 @@ class DtmImp
         TransContext::setGid($gid);
         TransContext::setBranchId($branchId);
         TransContext::setTransType($transType);
+    }
+
+    protected function getBarrierTableName(): string
+    {
+        $table = (string) ($this->config?->get('dtm.barrier.db.table', 'barrier') ?? 'barrier');
+        if (! preg_match('/^[a-zA-Z0-9_\.]+$/', $table)) {
+            throw new InvalidArgumentException(sprintf('Invalid barrier table name: %s', $table));
+        }
+        return $table;
     }
 }
