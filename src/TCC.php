@@ -39,15 +39,15 @@ class TCC extends AbstractTransaction
     public function globalTransaction(callable $callback, ?string $gid = null)
     {
         $this->init($gid);
-        $requestBody = TransContext::toArray();
         try {
-            $this->api->prepare($requestBody);
+            $this->api->prepare(TransContext::toArray());
             $callback($this);
         } catch (\Throwable $throwable) {
-            $this->api->abort($requestBody);
+            TransContext::setRollbackReason($throwable->getMessage());
+            $this->api->abort(TransContext::toArray());
             throw $throwable;
         }
-        $this->api->submit($requestBody);
+        $this->api->submit(TransContext::toArray());
     }
 
     /**
@@ -92,13 +92,13 @@ class TCC extends AbstractTransaction
                 $branchRequest = new RequestBranch();
                 $branchRequest->grpcArgument = $body;
                 $branchRequest->url = $tryUrl;
-                $branchRequest->grpcMetadata = [
+                $branchRequest->grpcMetadata = array_merge(TransContext::getBranchHeaders(), [
                     'dtm-gid' => $formatBody['Gid'],
                     'dtm-trans_type' => $formatBody['TransType'],
                     'dtm-branch_id' => $formatBody['BranchID'],
                     'dtm-op' => Operation::TRY,
                     'dtm-dtm' => TransContext::getDtm(),
-                ];
+                ]);
                 return $this->api->transRequestBranch($branchRequest);
             default:
                 throw new UnsupportedException('Unsupported protocol');

@@ -19,51 +19,18 @@ class TransContext extends Context
 {
     use TransOption;
 
-    private static string $gid;
-
-    private static string $transType;
-
-    private static string $dtm;
-
-    private static string $customData;
-
-    /**
-     * Use in MSG/SAGA.
-     */
-    private static array $steps;
-
-    /**
-     * Use in MSG/SAGA.
-     * @var string[]
-     */
-    private static array $payloads;
-
-    private static array $binPayloads;
-
-    /**
-     * Use in XA/TCC.
-     */
-    private static string $branchId;
-
-    /**
-     * Use in XA/TCC.
-     */
-    private static int $subBranchId;
-
-    /**
-     * Use in XA/TCC.
-     */
-    private static string $op;
-
-    /**
-     * Use in MSG.
-     */
-    private static string $queryPrepared;
-
-    /**
-     * Use in XA.
-     */
-    private static string $phase2URL = '';
+    private const TRANS_STATE_KEYS = [
+        'steps',
+        'payloads',
+        'binPayloads',
+        'subBranchId',
+        'barrierId',
+        'customData',
+        'queryPrepared',
+        'op',
+        'phase2_url',
+        'rollbackReason',
+    ];
 
     public static function toArray(): array
     {
@@ -77,8 +44,32 @@ class TransContext extends Context
         return $array;
     }
 
+    /**
+     * 重置当前协程内上一次事务的执行态字段，保留调用前预设的 TransOption（如 branchHeaders/waitResult）。
+     */
+    public static function resetTransState(): void
+    {
+        foreach (self::TRANS_STATE_KEYS as $key) {
+            static::destroy(static::class . '.' . $key);
+        }
+    }
+
+    /**
+     * 清空当前协程内全部 TransContext 字段（包含 TransOption）。
+     */
+    public static function reset(): void
+    {
+        $data = self::getContainer();
+        foreach (array_keys((array) $data) as $key) {
+            if (is_string($key) && str_starts_with($key, TransContext::class . '.')) {
+                static::destroy($key);
+            }
+        }
+    }
+
     public static function init(string $gid, string $transType, string $branchId)
     {
+        static::resetTransState();
         static::setGid($gid);
         static::setTransType($transType);
         static::setBranchId($branchId);
@@ -106,7 +97,7 @@ class TransContext extends Context
 
     public static function getTransType(): string
     {
-        return static::get(static::class . '.transType');
+        return static::get(static::class . '.transType', '');
     }
 
     public static function setTransType(string $transType)
@@ -132,6 +123,16 @@ class TransContext extends Context
     public static function setCustomData(string $customData)
     {
         static::set(static::class . '.customData', $customData);
+    }
+
+    public static function getRollbackReason(): ?string
+    {
+        return static::get(static::class . '.rollbackReason');
+    }
+
+    public static function setRollbackReason(string $rollbackReason)
+    {
+        static::set(static::class . '.rollbackReason', $rollbackReason);
     }
 
     public static function getSteps(): array
@@ -201,7 +202,7 @@ class TransContext extends Context
 
     public static function getOp(): string
     {
-        return static::get(static::class . '.op');
+        return static::get(static::class . '.op', '');
     }
 
     public static function setOp(string $op)
@@ -211,7 +212,7 @@ class TransContext extends Context
 
     public static function getQueryPrepared(): string
     {
-        return static::get(static::class . '.queryPrepared');
+        return static::get(static::class . '.queryPrepared', '');
     }
 
     public static function setQueryPrepared(string $queryPrepared)
