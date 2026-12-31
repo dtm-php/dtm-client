@@ -36,42 +36,69 @@ class Result
 
     public const OK = 'OK';
 
+    // JSON-RPC 官方错误码（对齐 dtmimp/consts.go）
+    public const JRPC_CODE_FAILURE = -32901;
 
-    public static function isOngoing(ResponseInterface|array $response)
+    public const JRPC_CODE_ONGOING = -32902;
+
+    public static function isOngoing(ResponseInterface|array $response): bool
     {
         if (is_array($response)) {
-            if (isset($response['error'])) {
-                return $response['error']['code'] === self::ONGOING_STATUS;
+            if (isset($response['error']['code'])) {
+                return in_array($response['error']['code'], [self::ONGOING_STATUS, self::JRPC_CODE_ONGOING], true);
             }
             return false;
         }
-        return $response->getStatusCode() === self::ONGOING_STATUS;
+        return $response->getStatusCode() === self::ONGOING_STATUS
+            || str_contains(self::getBodyContents($response), self::ONGOING);
     }
 
-    public static function isSuccess(ResponseInterface|array $response)
+    public static function isSuccess(ResponseInterface|array $response): bool
     {
         if (is_array($response)) {
             return isset($response['result']) && ! isset($response['error']);
         }
-        return $response->getStatusCode() === self::SUCCESS_STATUS;
+        if ($response->getStatusCode() !== self::SUCCESS_STATUS) {
+            return false;
+        }
+        $body = self::getBodyContents($response);
+        return ! str_contains($body, self::FAILURE) && ! str_contains($body, self::ONGOING);
     }
 
-    public static function isFailure(ResponseInterface|array $response)
+    public static function isFailure(ResponseInterface|array $response): bool
     {
         if (is_array($response)) {
-            if (isset($response['error'])) {
-                return $response['error']['code'] === self::FAILURE_STATUS;
+            if (isset($response['error']['code'])) {
+                return in_array($response['error']['code'], [self::FAILURE_STATUS, self::JRPC_CODE_FAILURE], true);
             }
             return false;
         }
-        return $response->getStatusCode() === self::FAILURE_STATUS;
+        return $response->getStatusCode() === self::FAILURE_STATUS
+            || str_contains(self::getBodyContents($response), self::FAILURE);
     }
 
-    public static function isErrDuplicated(ResponseInterface|array $response)
+    public static function isErrDuplicated(ResponseInterface|array $response): bool
     {
-        if (is_array($response) && isset($response['error'])) {
-            return $response['error']['code'] === self::ERR_DUPLICATED_STATUS;
+        if (is_array($response)) {
+            if (isset($response['error']['code'])) {
+                return $response['error']['code'] === self::ERR_DUPLICATED_STATUS;
+            }
+            return false;
         }
-        return $response->getStatusCode() === self::ERR_DUPLICATED_STATUS;
+        return $response->getStatusCode() === self::ERR_DUPLICATED_STATUS
+            || str_contains(self::getBodyContents($response), self::ERR_DUPLICATED);
+    }
+
+    protected static function getBodyContents(ResponseInterface $response): string
+    {
+        $stream = $response->getBody();
+        if ($stream->isSeekable()) {
+            $stream->rewind();
+        }
+        $contents = $stream->getContents();
+        if ($stream->isSeekable()) {
+            $stream->rewind();
+        }
+        return $contents;
     }
 }
