@@ -62,8 +62,8 @@ class DtmImp
     public function xaHandleLocalTrans(callable $callback): void
     {
         $xaId = TransContext::getGid() . '-' . TransContext::getBranchId();
-        $sql = $this->DBSpecial->getXaSQL('start', $xaId);
-        $this->dbTransaction->xaExec($sql);
+        $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('start', $xaId));
+        $ended = false;
         try {
             // prepare and rollback both insert a row
             $sql = 'INSERT IGNORE INTO barrier (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)';
@@ -74,19 +74,30 @@ class DtmImp
 
             $callback();
 
-            $sql = $this->DBSpecial->getXaSQL('end', $xaId);
-            $this->dbTransaction->xaExec($sql);
-            $sql = $this->DBSpecial->getXaSQL('prepare', $xaId);
-            $this->dbTransaction->xaExec($sql);
-
-            // Fix the MySql XA deadlock
-            $this->dbTransaction->reconnect();
-        } catch (PDOException $exception) {
-            throw $exception;
+            $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('end', $xaId));
+            $ended = true;
+            $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('prepare', $xaId));
         } catch (\Throwable $throwable) {
-            $sql = $this->DBSpecial->getXaSQL('rollback', $xaId);
-            $this->dbTransaction->xaExec($sql);
+            if (! $ended) {
+                try {
+                    $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('end', $xaId));
+                } catch (\Throwable) {
+                    // 忽略 XA END 二次异常，继续尝试回滚
+                }
+            }
+            try {
+                $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('rollback', $xaId));
+            } catch (\Throwable) {
+                // 回滚失败时不覆盖原始异常
+            }
             throw $throwable;
+        } finally {
+            // 释放 XA 独立连接避免 MySQL XA 死锁，不再立即新建闲置连接
+            if (method_exists($this->dbTransaction, 'close')) {
+                $this->dbTransaction->close();
+            } else {
+                $this->dbTransaction->reconnect();
+            }
         }
     }
 

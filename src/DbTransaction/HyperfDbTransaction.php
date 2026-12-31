@@ -30,7 +30,7 @@ class HyperfDbTransaction extends AbstractTransaction
 
     public function rollback()
     {
-        Db::rollback();
+        Db::rollBack();
     }
 
     public function execute(string $sql, array $bindings = []): int

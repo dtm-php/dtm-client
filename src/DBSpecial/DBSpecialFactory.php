@@ -26,7 +26,7 @@ class DBSpecialFactory
     {
         $type = $container->get(ConfigInterface::class)->get('dtm.barrier.db.type', DbType::MySQL);
         return match ($type) {
-            DbType::MySQL => $container->get(MySqlDBSpecial::class),
+            DbType::MySQL, DbType::DB => $container->get(MySqlDBSpecial::class),
             default => throw new UnsupportedException('Barrier DB type is unsupported.'),
         };
     }

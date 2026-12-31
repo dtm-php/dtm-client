@@ -24,7 +24,7 @@ interface DatabaseConfigInterface
 
     public function getCollation(): ?string;
 
-    public function getFetchMode(): string;
+    public function getFetchMode(): int;
 
     public function getOptions(): array;
 
