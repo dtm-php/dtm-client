@@ -22,6 +22,8 @@ message DtmTransOptions {
   int64 RetryInterval = 3;
   repeated string PassthroughHeaders = 4;
   map<string, string> BranchHeaders = 5;
+  int64 RequestTimeout = 6;
+  int64 RetryLimit = 7;
 }
 
 // DtmRequest request sent to dtm server
@@ -33,6 +35,8 @@ message DtmRequest {
   repeated bytes BinPayloads = 5; // for MSG/SAGA branch payloads
   string QueryPrepared = 6; // for MSG
   string Steps = 7;
+  map<string, string> ReqExtra = 8;
+  string RollbackReason = 9;
 }
 
 message DtmGidReply {
