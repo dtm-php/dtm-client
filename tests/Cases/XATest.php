@@ -6,15 +6,23 @@ use DtmClient\Api\ApiInterface;
 use DtmClient\Api\RequestBranch;
 use DtmClient\Barrier;
 use DtmClient\BranchIdGeneratorInterface;
+use DtmClient\Config\HyperfDatabaseConfig;
 use DtmClient\Constants\Branch;
+use DtmClient\Constants\DbType;
 use DtmClient\Constants\Operation;
 use DtmClient\Constants\Protocol;
 use DtmClient\Constants\TransType;
+use DtmClient\DBSpecial\DBSpecialFactory;
+use DtmClient\DBSpecial\MySqlDBSpecial;
 use DtmClient\DbTransaction\DBTransactionInterface;
 use DtmClient\DtmImp;
+use DtmClient\Exception\InvalidArgumentException;
 use DtmClient\Grpc\Message\DtmRequest;
 use DtmClient\TransContext;
 use DtmClient\XA;
+use Hyperf\Contract\ConfigInterface;
+use Psr\Container\ContainerInterface;
+use RuntimeException;
 
 class XATest extends AbstractTestCase
 {
@@ -185,6 +193,67 @@ class XATest extends AbstractTestCase
         $this->assertEquals('',  TransContext::getBranchId());
         $this->cleanTransContext();
 
+    }
+
+    public function testMySqlDBSpecialRejectsSqlInjectionInXaId()
+    {
+        $special = new MySqlDBSpecial();
+        $this->assertSame("XA start 'gid_1-01'", $special->getXaSQL('start', 'gid_1-01'));
+        $this->assertSame("XA rollback 'gid_1-01'", $special->getXaSQL('abort', 'gid_1-01'));
+
+        $this->expectException(InvalidArgumentException::class);
+        $special->getXaSQL('commit', "gid'; DROP TABLE barrier;--");
+    }
+
+    public function testDBSpecialFactorySupportsDbTypeDB()
+    {
+        $config = \Mockery::mock(ConfigInterface::class);
+        $config->shouldReceive('get')->with('dtm.barrier.db.type', DbType::MySQL)->andReturn(DbType::DB);
+        $special = new MySqlDBSpecial();
+        $container = \Mockery::mock(ContainerInterface::class);
+        $container->shouldReceive('get')->with(ConfigInterface::class)->andReturn($config);
+        $container->shouldReceive('get')->with(MySqlDBSpecial::class)->andReturn($special);
+
+        $this->assertSame($special, (new DBSpecialFactory())($container));
+    }
+
+    public function testHyperfDatabaseConfigFetchModeReturnsInt()
+    {
+        $config = \Mockery::mock(ConfigInterface::class);
+        $config->shouldReceive('get')->with('dtm.database.fetch_mode', \PDO::FETCH_ASSOC)->andReturn(\PDO::FETCH_ASSOC);
+
+        $dbConfig = new HyperfDatabaseConfig($config);
+        $this->assertSame(\PDO::FETCH_ASSOC, $dbConfig->getFetchMode());
+    }
+
+    public function testXaHandleLocalTransExecutesXaEndBeforeRollbackOnException()
+    {
+        $executedSql = [];
+        $dbTransaction = \Mockery::mock(DBTransactionInterface::class);
+        $dbTransaction->shouldReceive('xaExec')->andReturnUsing(function (string $sql) use (&$executedSql) {
+            $executedSql[] = $sql;
+            return 0;
+        });
+        $dbTransaction->shouldReceive('xaExecute')->once()->andReturn(1);
+        $dbTransaction->shouldReceive('reconnect')->once();
+
+        TransContext::init('gid-xa-1', TransType::XA, '01');
+        $dtmImp = new DtmImp(new MySqlDBSpecial(), $dbTransaction);
+
+        try {
+            $dtmImp->xaHandleLocalTrans(function () {
+                throw new RuntimeException('模拟本地业务失败');
+            });
+            $this->fail('Expected RuntimeException');
+        } catch (RuntimeException $e) {
+            $this->assertSame('模拟本地业务失败', $e->getMessage());
+        }
+
+        $this->assertSame([
+            "XA start 'gid-xa-1-01'",
+            "XA end 'gid-xa-1-01'",
+            "XA rollback 'gid-xa-1-01'",
+        ], $executedSql);
     }
 
     protected function cleanTransContext()

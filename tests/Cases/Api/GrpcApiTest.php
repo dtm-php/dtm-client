@@ -10,11 +10,12 @@ namespace DtmClientTest\Cases\Api;
 
 use DtmClient\Api\GrpcApi;
 use DtmClient\Grpc\GrpcClientManager;
+use DtmClient\Grpc\Message\DtmTransOptions;
 use DtmClientTest\Cases\AbstractTestCase;
+use Hyperf\Context\ApplicationContext;
 use Hyperf\Contract\ConfigInterface;
+use Hyperf\Coroutine\Channel\Pool as ChannelPool;
 use Hyperf\GrpcClient\BaseClient;
-use Hyperf\Utils\ApplicationContext;
-use Hyperf\Utils\ChannelPool;
 use Mockery;
 use Psr\Container\ContainerInterface;
 
@@ -36,6 +37,25 @@ class GrpcApiTest extends AbstractTestCase
         $this->assertEquals('22', $result);
     }
 
+    public function testTransferToTransOptionsWithPartialOptions()
+    {
+        $grpcApi = $this->createGrpcApi();
+        $ref = new \ReflectionMethod($grpcApi, 'transferToTransOptions');
+        $ref->setAccessible(true);
+
+        /** @var ?DtmTransOptions $options */
+        $options = $ref->invoke($grpcApi, [
+            'wait_result' => true,
+            'retry_interval' => 15,
+        ]);
+
+        $this->assertInstanceOf(DtmTransOptions::class, $options);
+        $this->assertTrue($options->getWaitResult());
+        $this->assertSame(15, (int) $options->getRetryInterval());
+
+        $this->assertNull($ref->invoke($grpcApi, ['gid' => 'only-gid']));
+    }
+
     protected function createGrpcApi(): GrpcApi
     {
         $container = $this->createContainer();
@@ -52,7 +72,7 @@ class GrpcApiTest extends AbstractTestCase
         $grpcClientManagerStub = Mockery::mock(GrpcClientManager::class);
         $grpcClientManagerStub->shouldReceive('getClient')->andReturn(Mockery::mock(BaseClient::class));
         $container->shouldReceive('get')->with(ConfigInterface::class)->andReturn($config);
-        $container->shouldReceive('get')->with(ChannelPool::class)->andReturn(ChannelPool::getInstance());
+        $container->shouldReceive('get')->with(ChannelPool::class)->andReturn(new ChannelPool());
         $container->shouldReceive('get')->with(GrpcApi::class)->andReturn(
             new GrpcApiStub($container->get(ConfigInterface::class), $grpcClientManagerStub)
         );

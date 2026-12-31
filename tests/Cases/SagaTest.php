@@ -1,5 +1,11 @@
 <?php
 
+declare(strict_types=1);
+/**
+ * This file is part of DTM-PHP.
+ *
+ * @license  https://github.com/dtm-php/dtm-client/blob/master/LICENSE
+ */
 namespace DtmClientTest\Cases;
 
 use DtmClient\Api\ApiInterface;
@@ -25,128 +31,116 @@ class SagaTest extends AbstractTestCase
 
         $saga->init('test');
         $this->assertSame('test', TransContext::getGid());
-        $this->cleanTransContext();
+    }
+
+    public function testInitResetsPreviousTransactionState()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $api->shouldReceive('getProtocol')->andReturn(Protocol::HTTP);
+
+        $saga = new Saga($api);
+        $saga->init('gid-1');
+        $saga->add('action1', 'comp1', ['k' => 1])
+            ->add('action2', 'comp2', ['k' => 2]);
+        $this->assertCount(2, TransContext::getSteps());
+
+        // 同协程连续初始化第二个 Saga，前序步骤与载荷必须被清空
+        $saga->init('gid-2');
+        $saga->add('action3', 'comp3', ['k' => 3]);
+        $this->assertSame('gid-2', TransContext::getGid());
+        $this->assertSame([['action' => 'action3', 'compensate' => 'comp3']], TransContext::getSteps());
+        $this->assertSame([json_encode(['k' => 3])], TransContext::getPayloads());
     }
 
     public function testAddUseHttp()
     {
         $api = \Mockery::mock(ApiInterface::class);
-
         $api->shouldReceive('getProtocol')->andReturn(Protocol::HTTP);
 
         $saga = new Saga($api);
-
+        $saga->init('gid-http');
         $result = $saga->add('testAction', 'compensate', ['test' => 'message']);
         $this->assertEquals($saga, $result);
-        $this->assertEquals(TransContext::getSteps(), [['action' => 'testAction', 'compensate' => 'compensate']]);
-        $this->assertEquals(TransContext::getPayloads(), [json_encode(['test' => 'message'])]);
-        $this->cleanTransContext();
+        $this->assertEquals([['action' => 'testAction', 'compensate' => 'compensate']], TransContext::getSteps());
+        $this->assertEquals([json_encode(['test' => 'message'])], TransContext::getPayloads());
     }
 
     public function testAddUseJsonRpcHttp()
     {
         $api = \Mockery::mock(ApiInterface::class);
-
         $api->shouldReceive('getProtocol')->andReturn(Protocol::JSONRPC_HTTP);
 
         $saga = new Saga($api);
-
+        $saga->init('gid-jrpc');
         $result = $saga->add('testAction', 'compensate', ['test' => 'message']);
         $this->assertEquals($saga, $result);
-        $this->assertEquals(TransContext::getSteps(), [['action' => 'testAction', 'compensate' => 'compensate']]);
-        $this->assertEquals(TransContext::getPayloads(), [json_encode(['test' => 'message'])]);
-        $this->cleanTransContext();
+        $this->assertEquals([['action' => 'testAction', 'compensate' => 'compensate']], TransContext::getSteps());
+        $this->assertEquals([json_encode(['test' => 'message'])], TransContext::getPayloads());
     }
 
     public function testAddUseGrpc()
     {
         $api = \Mockery::mock(ApiInterface::class);
-
         $api->shouldReceive('getProtocol')->andReturn(Protocol::GRPC);
 
         $saga = new Saga($api);
+        $saga->init('gid-grpc');
 
         $payload = new DtmBranchRequest();
         $payload->setData(['test' => 'message']);
         $result = $saga->add('testAction', 'compensate', $payload);
         $this->assertEquals($saga, $result);
-        $this->assertEquals(TransContext::getSteps(), [['action' => 'testAction', 'compensate' => 'compensate']]);
-        $this->assertEquals(TransContext::getBinPayloads(), [$payload->serializeToString()]);
+        $this->assertEquals([['action' => 'testAction', 'compensate' => 'compensate']], TransContext::getSteps());
+        $this->assertEquals([$payload->serializeToString()], TransContext::getBinPayloads());
     }
 
-    public function testAddBranchOrder()
+    public function testAddBranchOrderAndEnableConcurrent()
     {
         $api = \Mockery::mock(ApiInterface::class);
+        $api->shouldReceive('submit')->andReturnTrue();
 
         $saga = new Saga($api);
+        $saga->init('gid-concurrent');
+        $saga->enableConcurrent()
+            ->addBranchOrder(1, [0])
+            ->addBranchOrder(2, [1]);
 
-        $saga->addBranchOrder(1, ['preBranches']);
-        $saga->addBranchOrder(2, ['preBranches1']);
-
-        $ordersProperty = new \ReflectionProperty($saga, 'orders');
-        $ordersProperty->setAccessible(true);
-        $orders = $ordersProperty->getValue($saga);
-        $this->assertEquals([1 => ['preBranches'], 2 => ['preBranches1']], $orders);
-    }
-
-    public function testEnableConcurrent()
-    {
-        $api = \Mockery::mock(ApiInterface::class);
-
-        $saga = new Saga($api);
-
-        $saga->enableConcurrent();
-
-        $concurrentProperty = new \ReflectionProperty($saga, 'concurrent');
-        $concurrentProperty->setAccessible(true);
-        $concurrent = $concurrentProperty->getValue($saga);
-        $this->assertTrue($concurrent);
+        $this->assertTrue($saga->submit());
+        $this->assertSame(json_encode([
+            'concurrent' => true,
+            'orders' => [
+                1 => [0],
+                2 => [1],
+            ],
+        ]), TransContext::getCustomData());
     }
 
     public function testEnableConcurrentWithoutAddBranchOrders()
     {
         $api = \Mockery::mock(ApiInterface::class);
-
-        $saga = new Saga($api);
-        $saga->enableConcurrent();
-
-        $ordersProperty = new \ReflectionProperty($saga, 'orders');
-        $ordersProperty->setAccessible(true);
-        $orders = $ordersProperty->getValue($saga);
-        $this->assertSame(null, $orders ?: null);
-    }
-
-    public function testSubmit()
-    {
-        $api = \Mockery::mock(ApiInterface::class);
-
         $api->shouldReceive('submit')->andReturnTrue();
 
         $saga = new Saga($api);
+        $saga->init('gid-concurrent-no-orders');
+        $saga->enableConcurrent();
+        $saga->submit();
+
+        $this->assertSame(json_encode([
+            'concurrent' => true,
+            'orders' => null,
+        ]), TransContext::getCustomData());
+    }
+
+    public function testSubmitWithoutConcurrent()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $api->shouldReceive('submit')->andReturnTrue();
+
+        $saga = new Saga($api);
+        $saga->init('gid-normal');
 
         $result = $saga->submit();
         $this->assertTrue($result);
         $this->assertSame(null, TransContext::getCustomData());
-
-        $saga->enableConcurrent();
-        $saga->addBranchOrder(0, ['test' => 'test']);
-        $result = $saga->submit();
-        $this->assertTrue($result);
-        $this->assertSame(json_encode([
-            'concurrent' => true,
-            'orders' => [
-                ['test' => 'test']
-            ],
-        ]), TransContext::getCustomData());
     }
-
-    public function cleanTransContext()
-    {
-        // Clean TransContext
-        TransContext::setSteps([]);
-        TransContext::setPayloads([]);
-        TransContext::setGid('');
-        TransContext::setBinPayloads([]);
-    }
-
 }

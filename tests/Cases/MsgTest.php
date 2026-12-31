@@ -1,5 +1,11 @@
 <?php
 
+declare(strict_types=1);
+/**
+ * This file is part of DTM-PHP.
+ *
+ * @license  https://github.com/dtm-php/dtm-client/blob/master/LICENSE
+ */
 namespace DtmClientTest\Cases;
 
 use DtmClient\Api\ApiInterface;
@@ -7,14 +13,14 @@ use DtmClient\Barrier;
 use DtmClient\Constants\Protocol;
 use DtmClient\Constants\TransType;
 use DtmClient\Exception\FailureException;
+use DtmClient\Exception\RequestException;
 use DtmClient\Grpc\Message\DtmRequest;
 use DtmClient\Msg;
 use DtmClient\TransContext;
-use Exception;
+use RuntimeException;
 
 class MsgTest extends AbstractTestCase
 {
-
     public function testInit()
     {
         $api = \Mockery::mock(ApiInterface::class);
@@ -34,25 +40,18 @@ class MsgTest extends AbstractTestCase
 
     public function testAddUseHttpProtocol()
     {
-        \Mockery::resetContainer();
         $api = \Mockery::mock(ApiInterface::class);
         $barrier = \Mockery::mock(Barrier::class);
 
         $api->shouldReceive('getProtocol')->andReturn(Protocol::HTTP);
 
         $msg = new Msg($api, $barrier);
+        $msg->init('gid-http');
         $payload = ['payload' => 'value'];
-        $msg->add('testAction1', $payload);
-        $this->assertSame(TransContext::getPayloads(), [json_encode($payload)]);
-        $this->assertSame(TransContext::getSteps(), [['action' => 'testAction1']]);
+        $msg->add('testAction1', $payload)->add('testAction2', $payload);
 
-        $msg->add('testAction2', $payload);
-        $this->assertSame(TransContext::getPayloads(), [json_encode($payload), json_encode($payload)]);
-        $this->assertSame(TransContext::getSteps(), [['action' => 'testAction1'],['action' => 'testAction2']]);
-
-        // Clear TransContext
-        TransContext::setPayloads([]);
-        TransContext::setSteps([]);
+        $this->assertSame([json_encode($payload), json_encode($payload)], TransContext::getPayloads());
+        $this->assertSame([['action' => 'testAction1'], ['action' => 'testAction2']], TransContext::getSteps());
     }
 
     public function testAddUseJsonRpcHttpProtocol()
@@ -63,18 +62,12 @@ class MsgTest extends AbstractTestCase
         $api->shouldReceive('getProtocol')->andReturn(Protocol::JSONRPC_HTTP);
 
         $msg = new Msg($api, $barrier);
+        $msg->init('gid-jrpc');
         $payload = ['payload' => 'value'];
-        $msg->add('testAction1', $payload);
-        $this->assertSame(TransContext::getPayloads(), [json_encode($payload)]);
-        $this->assertSame(TransContext::getSteps(), [['action' => 'testAction1']]);
+        $msg->add('testAction1', $payload)->add('testAction2', $payload);
 
-        $msg->add('testAction2', $payload);
-        $this->assertSame(TransContext::getPayloads(), [json_encode($payload), json_encode($payload)]);
-        $this->assertSame(TransContext::getSteps(), [['action' => 'testAction1'],['action' => 'testAction2']]);
-
-        // Clear TransContext
-        TransContext::setPayloads([]);
-        TransContext::setSteps([]);
+        $this->assertSame([json_encode($payload), json_encode($payload)], TransContext::getPayloads());
+        $this->assertSame([['action' => 'testAction1'], ['action' => 'testAction2']], TransContext::getSteps());
     }
 
     public function testAddUseGrpcProtocol()
@@ -85,127 +78,142 @@ class MsgTest extends AbstractTestCase
         $api->shouldReceive('getProtocol')->andReturn(Protocol::GRPC);
 
         $msg = new Msg($api, $barrier);
+        $msg->init('gid-grpc');
 
         $payload1 = new DtmRequest();
         $payload1->setCustomedData('payload1');
         $msg->add('testAction1', $payload1);
 
-        $this->assertSame(TransContext::getBinPayloads(), [$payload1->serializeToString()]);
-        $this->assertSame(TransContext::getSteps(), [['action' => 'testAction1']]);
-
         $payload2 = new DtmRequest();
         $payload2->setCustomedData('payload2');
         $msg->add('testAction2', $payload2);
-        $this->assertSame(TransContext::getBinPayloads(), [$payload1->serializeToString(), $payload2->serializeToString()]);
-        $this->assertSame(TransContext::getSteps(), [['action' => 'testAction1'],['action' => 'testAction2']]);
+
+        $this->assertSame([$payload1->serializeToString(), $payload2->serializeToString()], TransContext::getBinPayloads());
+        $this->assertSame([['action' => 'testAction1'], ['action' => 'testAction2']], TransContext::getSteps());
     }
 
-    public function testPrepare()
+    public function testPrepareAndDelaySubmit()
     {
         $api = \Mockery::mock(ApiInterface::class);
         $barrier = \Mockery::mock(Barrier::class);
 
-        $api->shouldReceive('prepare')->andReturn('success');
-
-        $msg = new Msg($api, $barrier);
-        $result = $msg->prepare('testQueryPrepared');
-        $this->assertSame('testQueryPrepared', TransContext::getQueryPrepared());
-        $this->assertSame('success', $result);
-    }
-
-    public function testSubmit()
-    {
-        $api = \Mockery::mock(ApiInterface::class);
-        $barrier = \Mockery::mock(Barrier::class);
-
-        $api->shouldReceive('submit')->andReturn('success');
-
-        $msg = new Msg($api, $barrier);
-        $result = $msg->submit();
-        $this->assertSame('success', $result);
-    }
-
-    public function testDoAndSubmit()
-    {
-        $api = \Mockery::mock(ApiInterface::class);
-        $barrier = \Mockery::mock(Barrier::class);
-
-        $barrier->shouldReceive('barrierFrom')->andReturnTrue();
-
-        $api->shouldReceive('prepare')->andReturn('success');
-        $api->shouldReceive('submit')->andReturn('success');
-
-        $msg = new Msg($api, $barrier);
-        $msg->doAndSubmit(
-            'testQuery',
-            function () {
-                TransContext::set(static::class . 'DoAndSubmit', 1);
-            }
-        );
-        $this->assertSame(1, TransContext::get(static::class . 'DoAndSubmit'));
-    }
-
-    public function testDoAndSubmitThrowFailure()
-    {
-        $api = \Mockery::mock(ApiInterface::class);
-        $barrier = \Mockery::mock(Barrier::class);
-
-        $barrier->shouldReceive('barrierFrom')->andReturnTrue();
-
-        $api->shouldReceive('prepare')->andReturn('success');
-        $api->shouldReceive('submit')->andReturn('success');
-        $api->shouldReceive('abort')->andReturnUsing(function ($data) {
-            TransContext::set(static::class . 'abort', $data);
+        $api->shouldReceive('prepare')->once()->andReturn('success');
+        $api->shouldReceive('submit')->once()->andReturnUsing(function (array $body) {
+            $this->assertSame(json_encode(['delay' => 30]), $body['custom_data'] ?? null);
+            return 'success';
         });
 
-
         $msg = new Msg($api, $barrier);
-        $isThrowFailureException = 0;
-        try {
-            $msg->doAndSubmit(
-                'testQuery',
-                function () {
-                    throw new FailureException();
-                }
-            );
-        } catch (FailureException $exception) {
-            $isThrowFailureException = 1;
-        }
-
-        $this->assertSame(1, $isThrowFailureException);
-        $this->assertSame([
-            'gid' => TransContext::getGid(),
-            'trans_type' => TransType::MSG,
-        ], TransContext::get(static::class . 'abort'));
-
+        $msg->init('gid-delay');
+        $msg->setDelay(30);
+        $this->assertSame('success', $msg->prepare('testQueryPrepared'));
+        $this->assertSame('testQueryPrepared', TransContext::getQueryPrepared());
+        $this->assertSame('success', $msg->submit());
     }
 
-    public function testDoAndSubmitThrowException()
+    public function testDoAndSubmitSuccess()
     {
         $api = \Mockery::mock(ApiInterface::class);
         $barrier = \Mockery::mock(Barrier::class);
 
-        $barrier->shouldReceive('barrierFrom')->andReturnTrue();
-
-        $api->shouldReceive('prepare')->andReturn('success');
-        $api->shouldReceive('submit')->andReturn('success');
-        $api->shouldReceive('abort')->andReturn('success');
-        $api->shouldReceive('transRequestBranch')->andReturn('transRequestBranchSuccess');
+        $barrier->shouldReceive('barrierFrom')->once();
+        $api->shouldReceive('prepare')->once()->andReturn('success');
+        $api->shouldReceive('submit')->once()->andReturn('success');
 
         $msg = new Msg($api, $barrier);
-        $isThrowException = 0;
-        try {
-            $msg->doAndSubmit(
-                'testQuery',
-                function () {
-                    throw new FailureException();
-                }
-            );
-        } catch (Exception $exception) {
-            $isThrowException = 1;
-        }
-
-        $this->assertSame(1, $isThrowException);
+        $msg->init('gid-ok');
+        $called = false;
+        $msg->doAndSubmit('testQuery', function () use (&$called) {
+            $called = true;
+        });
+        $this->assertTrue($called);
     }
 
+    public function testDoAndSubmitThrowFailureDirectlyAborts()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $barrier = \Mockery::mock(Barrier::class);
+
+        $barrier->shouldReceive('barrierFrom')->once();
+        $api->shouldReceive('prepare')->once()->andReturn('success');
+        $api->shouldNotReceive('submit');
+        $api->shouldNotReceive('transRequestBranch');
+        $api->shouldReceive('abort')->once()->with([
+            'gid' => 'gid-fail',
+            'trans_type' => TransType::MSG,
+        ]);
+
+        $msg = new Msg($api, $barrier);
+        $msg->init('gid-fail');
+
+        $this->expectException(FailureException::class);
+        $msg->doAndSubmit('testQuery', function () {
+            throw new FailureException();
+        });
+    }
+
+    public function testDoAndSubmitThrowUnknownExceptionAndQueryPreparedSucceedsTriggersSubmit()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $barrier = \Mockery::mock(Barrier::class);
+
+        $barrier->shouldReceive('barrierFrom')->once();
+        $api->shouldReceive('prepare')->once()->andReturn('success');
+        $api->shouldReceive('transRequestBranch')->once()->andReturn('ok');
+        $api->shouldReceive('submit')->once()->andReturn('success');
+        $api->shouldNotReceive('abort');
+
+        $msg = new Msg($api, $barrier);
+        $msg->init('gid-query-ok');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('post-commit-error');
+        $msg->doAndSubmit('testQuery', function () {
+            throw new RuntimeException('post-commit-error');
+        });
+    }
+
+    public function testDoAndSubmitThrowUnknownExceptionAndQueryPreparedFailsTriggersAbort()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $barrier = \Mockery::mock(Barrier::class);
+
+        $barrier->shouldReceive('barrierFrom')->once();
+        $api->shouldReceive('prepare')->once()->andReturn('success');
+        $api->shouldReceive('transRequestBranch')->once()->andThrow(new FailureException());
+        $api->shouldReceive('abort')->once()->with([
+            'gid' => 'gid-query-fail',
+            'trans_type' => TransType::MSG,
+        ]);
+        $api->shouldNotReceive('submit');
+
+        $msg = new Msg($api, $barrier);
+        $msg->init('gid-query-fail');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('local-error');
+        $msg->doAndSubmit('testQuery', function () {
+            throw new RuntimeException('local-error');
+        });
+    }
+
+    public function testDoAndSubmitThrowUnknownExceptionAndQueryPreparedTimeoutNeitherSubmitsNorAborts()
+    {
+        $api = \Mockery::mock(ApiInterface::class);
+        $barrier = \Mockery::mock(Barrier::class);
+
+        $barrier->shouldReceive('barrierFrom')->once();
+        $api->shouldReceive('prepare')->once()->andReturn('success');
+        $api->shouldReceive('transRequestBranch')->once()->andThrow(new RequestException('timeout', 504));
+        $api->shouldNotReceive('abort');
+        $api->shouldNotReceive('submit');
+
+        $msg = new Msg($api, $barrier);
+        $msg->init('gid-query-timeout');
+
+        $this->expectException(RuntimeException::class);
+        $msg->doAndSubmit('testQuery', function () {
+            throw new RuntimeException('local-unknown-error');
+        });
+    }
 }
