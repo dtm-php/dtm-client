@@ -19,6 +19,7 @@ use Hyperf\Contract\ConfigInterface;
 use Hyperf\Contract\StdoutLoggerInterface;
 use Hyperf\Di\Annotation\AnnotationCollector;
 use Hyperf\Grpc\StatusCode;
+use Hyperf\HttpMessage\Server\Response as Psr7Response;
 use Hyperf\HttpMessage\Stream\SwooleStream;
 use Hyperf\HttpServer\Router\Dispatched;
 use Psr\Http\Message\ResponseInterface;
@@ -30,13 +31,13 @@ class DtmMiddleware implements MiddlewareInterface
 {
     protected Barrier $barrier;
 
-    protected ResponseInterface $response;
+    protected Psr7Response $response;
 
     protected ConfigInterface $config;
 
     protected StdoutLoggerInterface $logger;
 
-    public function __construct(Barrier $barrier, ResponseInterface $response, ConfigInterface $config, StdoutLoggerInterface $logger)
+    public function __construct(Barrier $barrier, Psr7Response $response, ConfigInterface $config, StdoutLoggerInterface $logger)
     {
         $this->barrier = $barrier;
         $this->response = $response;
