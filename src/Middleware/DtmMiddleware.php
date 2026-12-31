@@ -47,17 +47,19 @@ class DtmMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $queryParams = $request->getQueryParams() ?: $request->getParsedBody();
+        $queryParams = $request->getQueryParams();
+        $parsedBody = $request->getParsedBody();
+        $params = array_merge(is_array($parsedBody) ? $parsedBody : [], $queryParams);
         $headers = $request->getHeaders();
-        $transType = $headers['dtm-trans_type'][0] ?? $queryParams['trans_type'] ?? null;
-        $gid = $headers['dtm-gid'][0] ?? $queryParams['gid'] ?? null;
-        $branchId = $headers['dtm-branch_id'][0] ?? $queryParams['branch_id'] ?? null;
-        $op = $headers['dtm-op'][0] ?? $queryParams['op'] ?? null;
-        $phase2Url = $headers['dtm-phase2_url'][0] ?? $queryParams['phase2_url'] ?? null;
+        $transType = $headers['dtm-trans_type'][0] ?? $params['trans_type'] ?? null;
+        $gid = $headers['dtm-gid'][0] ?? $params['gid'] ?? null;
+        $branchId = $headers['dtm-branch_id'][0] ?? $params['branch_id'] ?? null;
+        $op = $headers['dtm-op'][0] ?? $params['op'] ?? null;
+        $phase2Url = $headers['dtm-phase2_url'][0] ?? $params['phase2_url'] ?? null;
         $dtm = $headers['dtm-dtm'][0] ?? null;
 
         if ($transType && $gid && $branchId && $op) {
-            $this->barrier->barrierFrom($transType, $gid, $branchId, $op, $phase2Url, $dtm);
+            $this->barrier->barrierFrom((string) $transType, (string) $gid, (string) $branchId, (string) $op, $phase2Url ? (string) $phase2Url : null, $dtm ? (string) $dtm : null);
         }
 
         /** @var Dispatched $dispatched */
@@ -81,13 +83,15 @@ class DtmMiddleware implements MiddlewareInterface
             };
 
             if (in_array($class . '::' . $method, $barrier)) {
-                return $this->handlerBarrierCall($businessCall);
+                return $this->handlerBarrierCall($businessCall, $request);
             }
 
             $annotations = AnnotationCollector::getClassMethodAnnotation($class, $method);
 
             if (isset($annotations[BarrierAnnotation::class])) {
-                return $this->handlerBarrierCall($businessCall);
+                /** @var BarrierAnnotation $barrierAnnotation */
+                $barrierAnnotation = $annotations[BarrierAnnotation::class];
+                return $this->handlerBarrierCall($businessCall, $request, $barrierAnnotation->dbType);
             }
         }
 
@@ -115,10 +119,11 @@ class DtmMiddleware implements MiddlewareInterface
         return ['class' => $class, 'method' => $method];
     }
 
-    protected function handlerBarrierCall(callable $businessCall): ResponseInterface
+    protected function handlerBarrierCall(callable $businessCall, ?ServerRequestInterface $request = null, ?string $dbType = null): ResponseInterface
     {
+        $isGrpc = $this->isGRPC($request);
         $response = $this->response;
-        if ($this->isGRPC()) {
+        if ($isGrpc) {
             $response = $response
                 ->withBody(new SwooleStream(\DtmClient\Grpc\GrpcParser::serializeMessage(null)))
                 ->withAddedHeader('Server', 'Hyperf')
@@ -126,32 +131,60 @@ class DtmMiddleware implements MiddlewareInterface
                 ->withAddedHeader('trailer', 'grpc-status, grpc-message');
         }
 
+        $businessResponse = null;
+        $wrappedCall = function () use ($businessCall, &$businessResponse) {
+            $businessResponse = $businessCall();
+            return $businessResponse;
+        };
+
         try {
-            $this->barrier->call($businessCall);
-            $response = $response->withStatus(200);
-            $this->isGRPC() && $response = $response->withTrailer('grpc-status', (string) StatusCode::OK)->withTrailer('grpc-message', 'ok');
-            return $response;
+            $skipped = $this->barrier->call($wrappedCall, $dbType);
+            if (! $skipped && $businessResponse instanceof ResponseInterface) {
+                return $businessResponse;
+            }
+            $response = $response->withStatus(Result::SUCCESS_STATUS);
+            if ($isGrpc) {
+                return $response
+                    ->withTrailer('grpc-status', (string) StatusCode::OK)
+                    ->withTrailer('grpc-message', 'ok');
+            }
+            return $response
+                ->withAddedHeader('Content-Type', 'application/json')
+                ->withBody(new SwooleStream(json_encode(['dtm_result' => Result::SUCCESS])));
         } catch (OngingException $ongingException) {
-            $code = $this->isGRPC() ? 200 : $ongingException->getCode();
-            $response = $response->withStatus($code);
-            $this->isGRPC() && $response = $response->withTrailer('grpc-status', (string) $ongingException->getCode())->withTrailer('grpc-message', $ongingException->getMessage());
-            return $response;
+            return $this->buildErrorResponse($response, $isGrpc, $ongingException->getCode(), $ongingException->getMessage(), $ongingException->getCode());
         } catch (FailureException $failureException) {
-            $code = $this->isGRPC() ? 200 : $failureException->getCode();
-            $response = $response->withStatus($code);
-            $this->isGRPC() && $response = $response->withTrailer('grpc-status', (string) $failureException->getCode())->withTrailer('grpc-message', $failureException->getMessage());
-            return $response;
+            return $this->buildErrorResponse($response, $isGrpc, $failureException->getCode(), $failureException->getMessage(), $failureException->getCode());
         } catch (\Throwable $throwable) {
-            $this->logger->error((string)$throwable);
-            $code = $this->isGRPC() ? 200 : Result::FAILURE_STATUS;
-            $response = $response->withStatus($code);
-            $this->isGRPC() && $response = $response->withTrailer('grpc-status', (string) Result::FAILURE_STATUS)->withTrailer('grpc-message', $throwable->getMessage());
-            return $response;
+            $this->logger->error((string) $throwable);
+            // 对齐官方 dtmcli::Result2HttpJSON：未知异常返回 HTTP 500，交由 DTM 按退避策略重试
+            return $this->buildErrorResponse($response, $isGrpc, 500, $throwable->getMessage(), StatusCode::INTERNAL);
         }
     }
 
-    protected function isGRPC():bool
+    protected function buildErrorResponse(Psr7Response $response, bool $isGrpc, int $httpStatus, string $message, int $grpcStatus): ResponseInterface
     {
+        if ($isGrpc) {
+            return $response
+                ->withStatus(200)
+                ->withTrailer('grpc-status', (string) $grpcStatus)
+                ->withTrailer('grpc-message', $message);
+        }
+
+        return $response
+            ->withStatus($httpStatus)
+            ->withAddedHeader('Content-Type', 'application/json')
+            ->withBody(new SwooleStream(json_encode(['error' => $message], JSON_UNESCAPED_UNICODE)));
+    }
+
+    protected function isGRPC(?ServerRequestInterface $request = null): bool
+    {
+        if ($request !== null) {
+            $contentType = strtolower($request->getHeaderLine('content-type'));
+            if ($contentType !== '') {
+                return str_starts_with($contentType, 'application/grpc');
+            }
+        }
         return $this->config->get('dtm.protocol') === Protocol::GRPC;
     }
 
