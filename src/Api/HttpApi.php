@@ -194,12 +194,11 @@ class HttpApi implements ApiInterface
         return $response;
     }
 
-    protected function buildDtmBaseUrl(): string
+    public static function buildBaseUri(string $server, mixed $port, string $defaultScheme = Protocol::HTTP): string
     {
-        $server = rtrim((string) $this->config->get('dtm.server', '127.0.0.1'), '/');
-        $port = $this->config->get('dtm.port.http', 36789);
+        $server = rtrim($server, '/');
         if (! str_starts_with($server, 'http://') && ! str_starts_with($server, 'https://')) {
-            $server = $this->getProtocolHead() . $server;
+            $server = $defaultScheme . '://' . $server;
         }
         if (empty($port)) {
             return $server;
@@ -209,5 +208,14 @@ class HttpApi implements ApiInterface
             return $server;
         }
         return $server . ':' . $port;
+    }
+
+    protected function buildDtmBaseUrl(): string
+    {
+        return static::buildBaseUri(
+            (string) $this->config->get('dtm.server', '127.0.0.1'),
+            $this->config->get('dtm.port.http', 36789),
+            $this->getProtocol()
+        );
     }
 }

@@ -49,8 +49,11 @@ class Result
             }
             return false;
         }
-        return $response->getStatusCode() === self::ONGOING_STATUS
-            || str_contains(self::getBodyContents($response), self::ONGOING);
+        if ($response->getStatusCode() === self::ONGOING_STATUS) {
+            return true;
+        }
+        $body = self::getBodyContents($response);
+        return $body !== null && self::bodyMatchesMarker($body, self::ONGOING);
     }
 
     public static function isSuccess(ResponseInterface|array $response): bool
@@ -62,7 +65,10 @@ class Result
             return false;
         }
         $body = self::getBodyContents($response);
-        return ! str_contains($body, self::FAILURE) && ! str_contains($body, self::ONGOING);
+        if ($body === null) {
+            return true;
+        }
+        return ! self::bodyMatchesMarker($body, self::FAILURE) && ! self::bodyMatchesMarker($body, self::ONGOING);
     }
 
     public static function isFailure(ResponseInterface|array $response): bool
@@ -73,32 +79,57 @@ class Result
             }
             return false;
         }
-        return $response->getStatusCode() === self::FAILURE_STATUS
-            || str_contains(self::getBodyContents($response), self::FAILURE);
+        if ($response->getStatusCode() === self::FAILURE_STATUS) {
+            return true;
+        }
+        $body = self::getBodyContents($response);
+        return $body !== null && self::bodyMatchesMarker($body, self::FAILURE);
     }
 
     public static function isErrDuplicated(ResponseInterface|array $response): bool
     {
         if (is_array($response)) {
-            if (isset($response['error']['code'])) {
-                return $response['error']['code'] === self::ERR_DUPLICATED_STATUS;
-            }
-            return false;
+            $message = (string) ($response['error']['message'] ?? '');
+            return $message !== '' && str_contains($message, self::ERR_DUPLICATED);
         }
-        return $response->getStatusCode() === self::ERR_DUPLICATED_STATUS
-            || str_contains(self::getBodyContents($response), self::ERR_DUPLICATED);
+        $body = self::getBodyContents($response);
+        return $body !== null && self::bodyMatchesMarker($body, self::ERR_DUPLICATED);
     }
 
-    protected static function getBodyContents(ResponseInterface $response): string
+    /**
+     * 安全读取可回卷的响应流；若流不可 seek 则返回 null，避免消费不可重读的流式响应。
+     */
+    protected static function getBodyContents(ResponseInterface $response): ?string
     {
         $stream = $response->getBody();
-        if ($stream->isSeekable()) {
-            $stream->rewind();
+        if (! $stream->isSeekable()) {
+            return null;
         }
+        $stream->rewind();
         $contents = $stream->getContents();
-        if ($stream->isSeekable()) {
-            $stream->rewind();
-        }
+        $stream->rewind();
         return $contents;
+    }
+
+    /**
+     * 兼容旧版 DTM（HTTP 200 + {"dtm_result":"FAILURE"} 或纯文本关键字），
+     * 同时避免普通业务 JSON 数据中的字段值恰好包含 FAILURE/ONGOING 被误判。
+     */
+    protected static function bodyMatchesMarker(string $body, string $marker): bool
+    {
+        $trimmed = trim($body);
+        if ($trimmed === '') {
+            return false;
+        }
+        if ($trimmed === $marker) {
+            return true;
+        }
+        if (str_starts_with($trimmed, '{') || str_starts_with($trimmed, '[')) {
+            $decoded = json_decode($trimmed, true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+                return ($decoded['dtm_result'] ?? null) === $marker;
+            }
+        }
+        return str_contains($trimmed, $marker);
     }
 }

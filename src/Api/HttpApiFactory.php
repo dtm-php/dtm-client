@@ -22,7 +22,7 @@ class HttpApiFactory
         $port = $config->get('dtm.port.http', 36789);
         $options = $config->get('dtm.guzzle.options', []);
 
-        $baseUri = $this->buildBaseUri($server, $port);
+        $baseUri = HttpApi::buildBaseUri($server, $port);
         $defaultOptions = [
             'base_uri' => $baseUri,
             'http_errors' => false,
@@ -35,21 +35,5 @@ class HttpApiFactory
 
         $client = new Client(array_merge($defaultOptions, $options));
         return new HttpApi($client, $config);
-    }
-
-    protected function buildBaseUri(string $server, mixed $port): string
-    {
-        $server = rtrim($server, '/');
-        if (! str_starts_with($server, 'http://') && ! str_starts_with($server, 'https://')) {
-            $server = 'http://' . $server;
-        }
-        if (empty($port)) {
-            return $server;
-        }
-        $parsed = parse_url($server);
-        if (isset($parsed['port'])) {
-            return $server;
-        }
-        return $server . ':' . $port;
     }
 }
