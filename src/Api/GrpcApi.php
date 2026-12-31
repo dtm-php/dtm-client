@@ -20,6 +20,7 @@ use DtmClient\Grpc\GrpcClientManager;
 use DtmClient\Grpc\Message\DtmBranchRequest;
 use DtmClient\Grpc\Message\DtmRequest;
 use DtmClient\Grpc\Message\DtmTransOptions;
+use Google\Protobuf\Internal\Message;
 use Hyperf\Contract\ConfigInterface;
 
 class GrpcApi implements ApiInterface
@@ -98,7 +99,8 @@ class GrpcApi implements ApiInterface
             throw new FailureException();
         }
         if ($status !== Result::OK_STATUS) {
-            throw new RequestException($reply->serializeToString(), $status);
+            $message = $reply instanceof Message ? $reply->serializeToString() : (string) $reply;
+            throw new RequestException($message, $status);
         }
 
         return [$reply, $status, $response];
@@ -120,7 +122,13 @@ class GrpcApi implements ApiInterface
 
     protected function transferToTransOptions(array $body): ?DtmTransOptions
     {
-        if (! isset($body['wait_result'], $body['timeout_to_fail'], $body['retry_interval'], $body['passthrough_headers'], $body['branch_headers'])) {
+        if (
+            ! isset($body['wait_result'])
+            && ! isset($body['timeout_to_fail'])
+            && ! isset($body['retry_interval'])
+            && ! isset($body['passthrough_headers'])
+            && ! isset($body['branch_headers'])
+        ) {
             return null;
         }
         $request = new DtmTransOptions();
