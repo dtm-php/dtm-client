@@ -11,7 +11,6 @@ namespace DtmClient;
 use DtmClient\Constants\Branch;
 use DtmClient\Constants\Operation;
 use DtmClient\Constants\Result;
-use DtmClient\Constants\TransType;
 use DtmClient\DbTransaction\DBTransactionInterface;
 use DtmClient\Exception\DuplicatedException;
 use DtmClient\Exception\FailureException;
@@ -56,7 +55,7 @@ class MySqlBarrier implements BarrierInterface
             $originAffected = $this->insertBarrier($transType, $gid, $branchId, $originOP, $bid, $op);
             $currentAffected = $this->insertBarrier($transType, $gid, $branchId, $op, $bid, $op);
             // for msg's DoAndSubmit, repeated insert should be rejected.
-            if ($op == TransType::MSG && $currentAffected == 0) {
+            if ($op == Branch::MsgDoOp && $currentAffected == 0) {
                 throw new DuplicatedException();
             }
 

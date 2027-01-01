@@ -20,6 +20,7 @@ class TransContext extends Context
     use TransOption;
 
     private const TRANS_STATE_KEYS = [
+        'dtm',
         'steps',
         'payloads',
         'binPayloads',
@@ -30,6 +31,16 @@ class TransContext extends Context
         'op',
         'phase2_url',
         'rollbackReason',
+    ];
+
+    private const TRANS_OPTION_KEYS = [
+        'waitResult',
+        'timeoutToFail',
+        'requestTimeout',
+        'retryInterval',
+        'retryLimit',
+        'passthroughHeaders',
+        'branchHeaders',
     ];
 
     public static function toArray(): array
@@ -50,6 +61,16 @@ class TransContext extends Context
     public static function resetTransState(): void
     {
         foreach (self::TRANS_STATE_KEYS as $key) {
+            static::destroy(static::class . '.' . $key);
+        }
+    }
+
+    /**
+     * 重置当前协程内全部 TransOption 选项字段，避免同协程后续事务继承前序选项。
+     */
+    public static function resetOptions(): void
+    {
+        foreach (self::TRANS_OPTION_KEYS as $key) {
             static::destroy(static::class . '.' . $key);
         }
     }

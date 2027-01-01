@@ -15,6 +15,7 @@ use DtmClient\Constants\Protocol;
 use DtmClient\Constants\TransType;
 use DtmClient\Context\Context;
 use DtmClient\Exception\FailureException;
+use DtmClient\Exception\InvalidArgumentException;
 use DtmClient\Exception\UnsupportedException;
 use Google\Protobuf\GPBEmpty;
 use Google\Protobuf\Internal\Message;
@@ -55,7 +56,9 @@ class Msg extends AbstractTransaction
                 TransContext::addPayload([json_encode($payload)]);
                 break;
             case Protocol::GRPC:
-                /* @var $payload Message */
+                if (! $payload instanceof Message) {
+                    throw new InvalidArgumentException('$payload must be instance of Message');
+                }
                 TransContext::addBinPayload([$payload->serializeToString()]);
                 break;
             default:
