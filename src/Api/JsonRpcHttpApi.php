@@ -12,6 +12,7 @@ use DtmClient\Constants\Protocol;
 use DtmClient\Constants\Result;
 use DtmClient\Constants\TransType;
 use DtmClient\Exception\FailureException;
+use DtmClient\Exception\GenerateException;
 use DtmClient\Exception\OngingException;
 use DtmClient\Exception\RequestException;
 use DtmClient\Exception\UnsupportedException;
@@ -19,6 +20,7 @@ use DtmClient\JsonRpc\DtmPathGenerator;
 use DtmClient\JsonRpc\JsonRpcClientManager;
 use DtmClient\TransContext;
 use Hyperf\Contract\ConfigInterface;
+use Hyperf\Contract\IdGeneratorInterface;
 use Hyperf\RpcClient\AbstractServiceClient;
 use Hyperf\RpcClient\Client;
 use Psr\Container\ContainerInterface;
@@ -48,7 +50,10 @@ class JsonRpcHttpApi extends AbstractServiceClient implements ApiInterface
     public function generateGid(): string
     {
         $res = $this->__request('newGid', []);
-        return $res['gid'];
+        if (! is_array($res) || empty($res['gid'])) {
+            throw new GenerateException('Failed to generate gid via JSON-RPC');
+        }
+        return (string) $res['gid'];
     }
 
     public function prepare(array $body)
@@ -114,22 +119,42 @@ class JsonRpcHttpApi extends AbstractServiceClient implements ApiInterface
         }
 
         $response = $this->jsonRpcClientManager->getClient($serviceName)->send($method, $options);
+        $this->assertJsonRpcResponse($response);
 
+        return $response['result'] ?? null;
+    }
+
+    protected function __request(string $method, array $params, ?string $id = null)
+    {
+        if (! $id && $this->idGenerator instanceof IdGeneratorInterface) {
+            $id = $this->idGenerator->generate();
+        }
+        $response = $this->client->send($this->__generateData($method, $params, $id));
+        if (! is_array($response)) {
+            throw new RequestException('Invalid JSON-RPC response.');
+        }
+        $response = $this->checkRequestIdAndTryAgain($response, $id);
+        $this->assertJsonRpcResponse($response);
+
+        return $response['result'] ?? null;
+    }
+
+    protected function assertJsonRpcResponse(mixed $response): void
+    {
+        if (! is_array($response)) {
+            throw new RequestException('Invalid JSON-RPC response.');
+        }
         if (Result::isOngoing($response)) {
             throw new OngingException();
         }
-
         if (Result::isFailure($response)) {
             throw new FailureException();
         }
-
         if (! Result::isSuccess($response)) {
-            $message = is_array($response) ? ($response['error']['message'] ?? 'JsonRpc request failed') : 'JsonRpc request failed';
-            $code = is_array($response) ? (int) ($response['error']['code'] ?? 0) : 0;
-            throw new RequestException((string) $message, $code);
+            $message = (string) ($response['error']['message'] ?? 'JsonRpc request failed');
+            $code = (int) ($response['error']['code'] ?? 0);
+            throw new RequestException($message, $code);
         }
-
-        return $response['result'];
     }
 
     protected function parseServiceNameAndMethod(string $url): array
