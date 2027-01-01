@@ -15,7 +15,7 @@ class BranchIdGenerator implements BranchIdGeneratorInterface
     public function generateSubBranchId(): string
     {
         $branchId = TransContext::getBranchId();
-        $subBranchId = TransContext::getSubBranchId() ?? 0;
+        $subBranchId = TransContext::getSubBranchId();
         if ($subBranchId >= 99) {
             throw new GenerateException('Branch ID can not larger than 99');
         }

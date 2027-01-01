@@ -20,7 +20,9 @@ use DtmClient\Grpc\GrpcClientManager;
 use DtmClient\Grpc\Message\DtmBranchRequest;
 use DtmClient\Grpc\Message\DtmRequest;
 use DtmClient\Grpc\Message\DtmTransOptions;
+use Google\Protobuf\Internal\Message;
 use Hyperf\Contract\ConfigInterface;
+use Hyperf\Grpc\StatusCode;
 
 class GrpcApi implements ApiInterface
 {
@@ -91,14 +93,23 @@ class GrpcApi implements ApiInterface
 
         [$reply, $status, $response] = $client->invoke($method, $requestBranch->grpcArgument, $requestBranch->grpcDeserialize, $requestBranch->grpcMetadata, $requestBranch->grpcOptions);
 
-        if (Result::ONGOING_STATUS == $status) {
+        // 对齐官方 dtmgrpc：FailedPrecondition(9) 为 ONGOING，Aborted(10) 为 FAILURE（旧版 Aborted + ONGOING 消息为 ONGOING）
+        // 同时向下兼容旧 PHP 客户端可能返回的 425 / 409
+        if ($status === StatusCode::FAILED_PRECONDITION || $status === Result::ONGOING_STATUS) {
             throw new OngingException();
         }
-        if (Result::FAILURE_STATUS == $status) {
+        if ($status === StatusCode::ABORTED) {
+            if (is_string($reply) && str_contains($reply, Result::ONGOING)) {
+                throw new OngingException();
+            }
+            throw new FailureException();
+        }
+        if ($status === Result::FAILURE_STATUS) {
             throw new FailureException();
         }
         if ($status !== Result::OK_STATUS) {
-            throw new RequestException($reply->serializeToString(), $status);
+            $message = $reply instanceof Message ? $reply->serializeToString() : (string) $reply;
+            throw new RequestException($message, $status);
         }
 
         return [$reply, $status, $response];
@@ -113,6 +124,7 @@ class GrpcApi implements ApiInterface
         isset($body['bin_payloads']) && $request->setBinPayloads($body['bin_payloads']);
         isset($body['query_prepared']) && $request->setQueryPrepared($body['query_prepared']);
         isset($body['steps']) && $request->setSteps(json_encode($body['steps']));
+        isset($body['rollback_reason']) && $request->setRollbackReason((string) $body['rollback_reason']);
         $dtmTransOptions = $this->transferToTransOptions($body);
         $dtmTransOptions && $request->setTransOptions($dtmTransOptions);
         return $request;
@@ -120,7 +132,15 @@ class GrpcApi implements ApiInterface
 
     protected function transferToTransOptions(array $body): ?DtmTransOptions
     {
-        if (! isset($body['wait_result'], $body['timeout_to_fail'], $body['retry_interval'], $body['passthrough_headers'], $body['branch_headers'])) {
+        if (
+            ! isset($body['wait_result'])
+            && ! isset($body['timeout_to_fail'])
+            && ! isset($body['retry_interval'])
+            && ! isset($body['passthrough_headers'])
+            && ! isset($body['branch_headers'])
+            && ! isset($body['request_timeout'])
+            && ! isset($body['retry_limit'])
+        ) {
             return null;
         }
         $request = new DtmTransOptions();
@@ -129,6 +149,8 @@ class GrpcApi implements ApiInterface
         isset($body['retry_interval']) && $request->setRetryInterval($body['retry_interval']);
         isset($body['passthrough_headers']) && $request->setPassthroughHeaders($body['passthrough_headers']);
         isset($body['branch_headers']) && $request->setBranchHeaders($body['branch_headers']);
+        isset($body['request_timeout']) && $request->setRequestTimeout($body['request_timeout']);
+        isset($body['retry_limit']) && $request->setRetryLimit($body['retry_limit']);
         return $request;
     }
 

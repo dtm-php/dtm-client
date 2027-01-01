@@ -17,16 +17,13 @@ use DtmClient\DBSpecial\DBSpecialFactory;
 use DtmClient\DBSpecial\DBSpecialInterface;
 use DtmClient\DbTransaction\DBTransactionInterface;
 use DtmClient\DbTransaction\HyperfDbTransaction;
+use DtmClient\Factory\DbBarrierFactory;
+use DtmClient\Factory\DtmImpFactory;
+use DtmClient\Factory\DtmMiddlewareFactory;
+use DtmClient\Factory\MySqlBarrierFactory;
 use DtmClient\Grpc\GrpcClientManager;
 use DtmClient\Grpc\GrpcClientManagerFactory;
-use DtmClient\JsonRpc\DtmPathGenerator;
-use Hyperf\HttpServer\Response;
-use Hyperf\JsonRpc\JsonRpcPoolTransporter;
-use Hyperf\JsonRpc\JsonRpcTransporter;
-use Hyperf\Rpc\Contract\PathGeneratorInterface;
-use Psr\Http\Message\ResponseInterface;
-use Hyperf\GrpcClient\BaseClient;
-use Hyperf\GrpcServer\CoreMiddleware;
+use DtmClient\Middleware\DtmMiddleware;
 
 class ConfigProvider
 {
@@ -48,10 +45,11 @@ class ConfigProvider
                 GrpcClientManager::class => GrpcClientManagerFactory::class,
                 DBTransactionInterface::class => HyperfDbTransaction::class,
                 DBSpecialInterface::class => DBSpecialFactory::class,
-                PathGeneratorInterface::class => DtmPathGenerator::class,
-                JsonRpcTransporter::class => JsonRpcPoolTransporter::class,
-                ResponseInterface::class => Response::class,
                 DatabaseConfigInterface::class => HyperfDatabaseConfig::class,
+                MySqlBarrier::class => MySqlBarrierFactory::class,
+                DbBarrier::class => DbBarrierFactory::class,
+                DtmImp::class => DtmImpFactory::class,
+                DtmMiddleware::class => DtmMiddlewareFactory::class,
             ],
             'commands' => [
             ],

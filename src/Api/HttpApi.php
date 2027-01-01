@@ -46,13 +46,20 @@ class HttpApi implements ApiInterface
 
     public function generateGid(): string
     {
-        $url = sprintf('/api/dtmsvr/newGid');
-        $response = $this->client->get($url)->getBody()->getContents();
-        $responseContent = json_decode($response, true);
-        if ($responseContent['dtm_result'] !== 'SUCCESS' || empty($responseContent['gid'])) {
-            throw new GenerateException($responseContent['message'] ?? '');
+        $url = '/api/dtmsvr/newGid';
+        try {
+            $response = $this->client->get($url, [
+                RequestOptions::HTTP_ERRORS => false,
+            ]);
+        } catch (GuzzleException $exception) {
+            throw new RequestException($exception->getMessage(), $exception->getCode(), $exception);
         }
-        return $responseContent['gid'];
+        $body = $response->getBody()->getContents();
+        $responseContent = json_decode($body, true);
+        if (! is_array($responseContent) || ($responseContent['dtm_result'] ?? '') !== Result::SUCCESS || empty($responseContent['gid'])) {
+            throw new GenerateException($responseContent['message'] ?? $body);
+        }
+        return (string) $responseContent['gid'];
     }
 
     public function prepare(array $body)
@@ -103,8 +110,9 @@ class HttpApi implements ApiInterface
 
     public function transRequestBranch(RequestBranch $requestBranch)
     {
-        $dtm = $this->getProtocolHead() . $this->config->get('dtm.server', '127.0.0.1') . ':' . $this->config->get('dtm.port.http', 36789) . '/api/dtmsvr';
+        $dtm = $this->buildDtmBaseUrl() . '/api/dtmsvr';
         $options = [
+            RequestOptions::HTTP_ERRORS => false,
             RequestOptions::QUERY => [
                 'dtm' => $dtm,
                 'gid' => TransContext::getGid(),
@@ -120,7 +128,11 @@ class HttpApi implements ApiInterface
             $options[RequestOptions::QUERY]['phase2_url'] = $requestBranch->phase2Url;
         }
 
-        $response = $this->client->request($requestBranch->method, $requestBranch->url, $options);
+        try {
+            $response = $this->client->request($requestBranch->method, $requestBranch->url, $options);
+        } catch (GuzzleException $exception) {
+            throw new RequestException($exception->getMessage(), $exception->getCode(), $exception);
+        }
 
         if (Result::isOngoing($response)) {
             throw new OngingException();
@@ -129,7 +141,8 @@ class HttpApi implements ApiInterface
             throw new FailureException();
         }
         if (! Result::isSuccess($response)) {
-            throw new RequestException($response->getReasonPhrase(), $response->getStatusCode());
+            $message = (string) $response->getBody() ?: $response->getReasonPhrase();
+            throw new RequestException($message, $response->getStatusCode());
         }
 
         return $response;
@@ -142,12 +155,19 @@ class HttpApi implements ApiInterface
     {
         try {
             $url = sprintf('/api/dtmsvr/%s', $operation);
-            $response = $this->getClient()->request($method, $url, [
-                'json' => $body,
-                'query' => $query,
-            ]);
+            $options = [
+                RequestOptions::HTTP_ERRORS => false,
+                RequestOptions::JSON => $body,
+                RequestOptions::QUERY => $query,
+            ];
+            $requestTimeout = $body['request_timeout'] ?? null;
+            if (is_int($requestTimeout) && $requestTimeout > 0) {
+                $options[RequestOptions::TIMEOUT] = $requestTimeout;
+            }
+            $response = $this->getClient()->request($method, $url, $options);
             if (! Result::isSuccess($response)) {
-                throw new RequestException($response->getReasonPhrase(), $response->getStatusCode());
+                $message = (string) $response->getBody() ?: $response->getReasonPhrase();
+                throw new RequestException($message, $response->getStatusCode());
             }
         } catch (GuzzleException $exception) {
             throw new RequestException($exception->getMessage(), $exception->getCode(), $exception);
@@ -160,15 +180,46 @@ class HttpApi implements ApiInterface
         try {
             $url = sprintf('/api/dtmsvr/%s', $operation);
             $response = $this->getClient()->get($url, [
-                'query' => $query,
+                RequestOptions::HTTP_ERRORS => false,
+                RequestOptions::QUERY => $query,
             ]);
             if (! Result::isSuccess($response)) {
-                throw new RequestException($response->getReasonPhrase(), $response->getStatusCode());
+                $message = (string) $response->getBody() ?: $response->getReasonPhrase();
+                throw new RequestException($message, $response->getStatusCode());
             }
         } catch (GuzzleException $exception) {
             throw new RequestException($exception->getMessage(), $exception->getCode(), $exception);
         }
 
         return $response;
+    }
+
+    public static function buildBaseUri(string $server, mixed $port, string $defaultScheme = Protocol::HTTP): string
+    {
+        $server = rtrim($server, '/');
+        if (! str_starts_with($server, 'http://') && ! str_starts_with($server, 'https://')) {
+            $server = $defaultScheme . '://' . $server;
+        }
+        if (empty($port)) {
+            return $server;
+        }
+        $parsed = parse_url($server);
+        if (! is_array($parsed) || ! isset($parsed['host']) || isset($parsed['port'])) {
+            return $server;
+        }
+        $scheme = $parsed['scheme'] ?? $defaultScheme;
+        $userInfo = isset($parsed['user']) ? $parsed['user'] . (isset($parsed['pass']) ? ':' . $parsed['pass'] : '') . '@' : '';
+        $path = $parsed['path'] ?? '';
+        $query = isset($parsed['query']) ? '?' . $parsed['query'] : '';
+        return sprintf('%s://%s%s:%s%s%s', $scheme, $userInfo, $parsed['host'], $port, $path, $query);
+    }
+
+    protected function buildDtmBaseUrl(): string
+    {
+        return static::buildBaseUri(
+            (string) $this->config->get('dtm.server', '127.0.0.1'),
+            $this->config->get('dtm.port.http', 36789),
+            $this->getProtocol()
+        );
     }
 }

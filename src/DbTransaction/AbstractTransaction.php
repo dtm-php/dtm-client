@@ -47,7 +47,7 @@ abstract class AbstractTransaction implements DBTransactionInterface
 
         $statement->execute();
 
-        $fetchMode = $this->databaseConfig['fetch_mode'];
+        $fetchMode = $this->databaseConfig->getFetchMode();
 
         return $statement->fetchAll($fetchMode);
     }
@@ -57,9 +57,14 @@ abstract class AbstractTransaction implements DBTransactionInterface
         return $this->connect()->exec($sql);
     }
 
-    public function reconnect(): PDO
+    public function close(): void
     {
         Context::set('dtm.connect', null);
+    }
+
+    public function reconnect(): PDO
+    {
+        $this->close();
         return $this->connect();
     }
 
@@ -97,9 +102,9 @@ abstract class AbstractTransaction implements DBTransactionInterface
      */
     protected function buildDsn(): string
     {
-        $host = $this->databaseConfig->getHost() ?? null;
-        $port = $this->databaseConfig->getPort() ?? 3306;
-        $database = $this->databaseConfig->getDatabase() ?? null;
+        $host = $this->databaseConfig->getHost();
+        $port = $this->databaseConfig->getPort();
+        $database = $this->databaseConfig->getDatabase();
         return sprintf('mysql:host=%s;port=%d;dbname=%s', $host, $port, $database);
     }
 

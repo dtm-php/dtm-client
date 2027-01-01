@@ -17,7 +17,7 @@ class DbBarrier extends MySqlBarrier
     public function queryPrepared(string $transType, string $gid): bool
     {
         $db = $this->DBTransaction->connection();
-        $table = $db->raw('barrier');
+        $table = $this->getBarrierTableName();
         $db->table($table)->insertOrIgnore([
             'trans_type' => $transType,
             'gid' => $gid,
@@ -27,7 +27,7 @@ class DbBarrier extends MySqlBarrier
             'reason' => Operation::ROLLBACK,
         ]);
 
-        $reason = $db->table($table)
+        $row = $db->table($table)
             ->select('reason')
             ->where([
                 'gid' => $gid,
@@ -36,7 +36,8 @@ class DbBarrier extends MySqlBarrier
                 'barrier_id' => Branch::MsgDoBarrier1,
             ])->first();
 
-        if ($reason->reason == Operation::ROLLBACK) {
+        $reason = $this->extractReason($row);
+        if ($reason === null || $reason === Operation::ROLLBACK) {
             throw new FailureException();
         }
         return true;
@@ -48,7 +49,7 @@ class DbBarrier extends MySqlBarrier
             return 0;
         }
         $db = $this->DBTransaction->connection();
-        $table = $db->raw('barrier');
+        $table = $this->getBarrierTableName();
         return $db->table($table)->insertOrIgnore([
             'trans_type' => $transType,
             'gid' => $gid,

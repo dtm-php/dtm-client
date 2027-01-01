@@ -8,15 +8,15 @@ declare(strict_types=1);
  */
 namespace DtmClient\DbTransaction;
 
+use DtmClient\Config\DatabaseConfigInterface;
 use Exception;
-use Hyperf\Contract\ConfigInterface;
 use Hyperf\DB\DB;
 
 class HyperfSimpleDbTransaction extends AbstractTransaction
 {
-    public function __construct(ConfigInterface $config)
+    public function __construct(DatabaseConfigInterface $config)
     {
-        $this->databaseConfig = $config->get('dtm.database');
+        $this->databaseConfig = $config;
     }
 
     public function beginTransaction()

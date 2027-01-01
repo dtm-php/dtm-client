@@ -124,11 +124,16 @@ class XA extends AbstractTransaction
         $this->api->prepare(TransContext::toArray());
         try {
             $callback();
-            $this->api->submit(TransContext::toArray());
         } catch (\Throwable $throwable) {
-            $this->api->abort(TransContext::toArray());
+            TransContext::setRollbackReason($throwable->getMessage());
+            try {
+                $this->api->abort(TransContext::toArray());
+            } catch (\Throwable) {
+                // abort 失败由 DTM Server 超时回滚兜底，避免覆盖业务原始异常
+            }
             throw $throwable;
         }
+        $this->api->submit(TransContext::toArray());
     }
 
     protected function init(?string $gid = null)

@@ -10,12 +10,15 @@ namespace DtmClient\JsonRpc;
 
 use Hyperf\Contract\IdGeneratorInterface;
 use Hyperf\LoadBalancer\LoadBalancerManager;
+use Hyperf\Rpc\Contract\PathGeneratorInterface;
 use Hyperf\Rpc\Protocol;
 use Hyperf\Rpc\ProtocolManager;
 use Hyperf\RpcClient\AbstractServiceClient;
 use Hyperf\RpcClient\Client;
 use Hyperf\RpcClient\Exception\RequestException;
 use Psr\Container\ContainerInterface;
+
+use function Hyperf\Support\make;
 
 class JsonRpcClient extends AbstractServiceClient
 {
@@ -27,15 +30,29 @@ class JsonRpcClient extends AbstractServiceClient
     public function initClient()
     {
         $this->loadBalancerManager = $this->container->get(LoadBalancerManager::class);
-        $protocol = new Protocol($this->container, $this->container->get(ProtocolManager::class), $this->protocol, $this->getOptions());
+        $options = $this->getOptions();
+        $protocol = new Protocol($this->container, $this->container->get(ProtocolManager::class), $this->protocol, $options);
         $loadBalancer = $this->createLoadBalancer(...$this->createNodes());
         $transporter = $protocol->getTransporter()->setLoadBalancer($loadBalancer);
         $this->client = make(Client::class)
             ->setPacker($protocol->getPacker())
             ->setTransporter($transporter);
         $this->idGenerator = $this->getIdGenerator();
-        $this->pathGenerator = $protocol->getPathGenerator();
+        if (! isset($this->pathGenerator)) {
+            $pathGeneratorClass = $options['path_generator'] ?? null;
+            if (is_string($pathGeneratorClass) && $this->container->has($pathGeneratorClass)) {
+                $this->pathGenerator = $this->container->get($pathGeneratorClass);
+            } else {
+                $this->pathGenerator = $protocol->getPathGenerator();
+            }
+        }
         $this->dataFormatter = $protocol->getDataFormatter();
+        return $this;
+    }
+
+    public function setPathGenerator(PathGeneratorInterface $pathGenerator): static
+    {
+        $this->pathGenerator = $pathGenerator;
         return $this;
     }
 

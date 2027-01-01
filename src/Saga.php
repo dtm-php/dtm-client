@@ -13,6 +13,7 @@ use DtmClient\Api\ApiInterface;
 use DtmClient\Constants\Protocol;
 use DtmClient\Constants\TransType;
 use DtmClient\Context\Context;
+use DtmClient\Exception\InvalidArgumentException;
 use DtmClient\Exception\UnsupportedException;
 use Google\Protobuf\Internal\Message;
 
@@ -51,7 +52,9 @@ class Saga extends AbstractTransaction
                 TransContext::addPayload([json_encode($payload)]);
                 break;
             case Protocol::GRPC:
-                /* @var $payload Message */
+                if (! $payload instanceof Message) {
+                    throw new InvalidArgumentException('$payload must be instance of Message');
+                }
                 TransContext::addBinPayload([$payload->serializeToString()]);
                 break;
             default:
@@ -69,9 +72,10 @@ class Saga extends AbstractTransaction
         return $this;
     }
 
-    public function enableConcurrent()
+    public function enableConcurrent(): static
     {
         Context::set(static::CONCURRENT, true);
+        return $this;
     }
 
     public function submit()

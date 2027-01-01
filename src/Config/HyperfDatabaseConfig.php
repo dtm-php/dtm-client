@@ -54,9 +54,9 @@ class HyperfDatabaseConfig implements DatabaseConfigInterface
         return $this->getConfig('collation');
     }
 
-    public function getFetchMode(): string
+    public function getFetchMode(): int
     {
-        return $this->getConfig('fetch_mode');
+        return (int) $this->getConfig('fetch_mode', \PDO::FETCH_ASSOC);
     }
 
     public function getOptions(): array

@@ -12,7 +12,9 @@ use DtmClient\Constants\Branch;
 use DtmClient\Constants\Operation;
 use DtmClient\DBSpecial\DBSpecialInterface;
 use DtmClient\DbTransaction\DBTransactionInterface;
+use DtmClient\Exception\InvalidArgumentException;
 use DtmClient\Exception\RuntimeException;
+use Hyperf\Contract\ConfigInterface;
 use PDOException;
 
 class DtmImp
@@ -21,10 +23,13 @@ class DtmImp
 
     protected DBTransactionInterface $dbTransaction;
 
-    public function __construct(DBSpecialInterface $DBSpecial, DBTransactionInterface $dbTransaction)
+    protected ?ConfigInterface $config;
+
+    public function __construct(DBSpecialInterface $DBSpecial, DBTransactionInterface $dbTransaction, ?ConfigInterface $config = null)
     {
         $this->DBSpecial = $DBSpecial;
         $this->dbTransaction = $dbTransaction;
+        $this->config = $config;
     }
 
     /**
@@ -45,8 +50,9 @@ class DtmImp
 
         if ($op == Branch::BranchRollback) {
             // rollback insert a row after prepare. no-error means prepare has finished.
+            $table = $this->getBarrierTableName();
             $this->dbTransaction->xaExecute(
-                'INSERT IGNORE INTO barrier (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)',
+                sprintf('INSERT IGNORE INTO %s (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)', $table),
                 [TransContext::getTransType(), $gid, $branchId, Operation::ACTION, '01', $op]
             );
         }
@@ -62,11 +68,12 @@ class DtmImp
     public function xaHandleLocalTrans(callable $callback): void
     {
         $xaId = TransContext::getGid() . '-' . TransContext::getBranchId();
-        $sql = $this->DBSpecial->getXaSQL('start', $xaId);
-        $this->dbTransaction->xaExec($sql);
+        $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('start', $xaId));
+        $ended = false;
         try {
             // prepare and rollback both insert a row
-            $sql = 'INSERT IGNORE INTO barrier (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)';
+            $table = $this->getBarrierTableName();
+            $sql = sprintf('INSERT IGNORE INTO %s (trans_type, gid, branch_id, op, barrier_id, reason) VALUES(?,?,?,?,?,?)', $table);
             $result = $this->dbTransaction->xaExecute($sql, [TransContext::getTransType(), TransContext::getGid(), TransContext::getBranchId(), Operation::ACTION, '01', Operation::ACTION]);
             if (! $result) {
                 throw new RuntimeException($sql . ' execute error');
@@ -74,19 +81,30 @@ class DtmImp
 
             $callback();
 
-            $sql = $this->DBSpecial->getXaSQL('end', $xaId);
-            $this->dbTransaction->xaExec($sql);
-            $sql = $this->DBSpecial->getXaSQL('prepare', $xaId);
-            $this->dbTransaction->xaExec($sql);
-
-            // Fix the MySql XA deadlock
-            $this->dbTransaction->reconnect();
-        } catch (PDOException $exception) {
-            throw $exception;
+            $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('end', $xaId));
+            $ended = true;
+            $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('prepare', $xaId));
         } catch (\Throwable $throwable) {
-            $sql = $this->DBSpecial->getXaSQL('rollback', $xaId);
-            $this->dbTransaction->xaExec($sql);
+            if (! $ended) {
+                try {
+                    $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('end', $xaId));
+                } catch (\Throwable) {
+                    // 忽略 XA END 二次异常，继续尝试回滚
+                }
+            }
+            try {
+                $this->dbTransaction->xaExec($this->DBSpecial->getXaSQL('rollback', $xaId));
+            } catch (\Throwable) {
+                // 回滚失败时不覆盖原始异常
+            }
             throw $throwable;
+        } finally {
+            // 释放 XA 独立连接避免 MySQL XA 死锁，不再立即新建闲置连接
+            if (method_exists($this->dbTransaction, 'close')) {
+                $this->dbTransaction->close();
+            } else {
+                $this->dbTransaction->reconnect();
+            }
         }
     }
 
@@ -95,5 +113,14 @@ class DtmImp
         TransContext::setGid($gid);
         TransContext::setBranchId($branchId);
         TransContext::setTransType($transType);
+    }
+
+    protected function getBarrierTableName(): string
+    {
+        $table = (string) ($this->config?->get('dtm.barrier.db.table', 'barrier') ?? 'barrier');
+        if (! preg_match('/^[a-zA-Z0-9_\.]+$/', $table)) {
+            throw new InvalidArgumentException(sprintf('Invalid barrier table name: %s', $table));
+        }
+        return $table;
     }
 }

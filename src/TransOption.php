@@ -14,19 +14,6 @@ namespace DtmClient;
  */
 trait TransOption
 {
-    public static bool $waitResult;
-
-    public static int $timeoutToFail;
-
-    public static int $retryInterval;
-
-    /**
-     * @var string[]
-     */
-    public static array $passthroughHeaders = [];
-
-    public static ?array $branchHeaders = [];
-
     public static function isWaitResult(): ?bool
     {
         return static::get(TransContext::class . '.waitResult');
@@ -47,6 +34,16 @@ trait TransOption
         static::set(TransContext::class . '.timeoutToFail', $timeoutToFail);
     }
 
+    public static function getRequestTimeout(): ?int
+    {
+        return static::get(TransContext::class . '.requestTimeout');
+    }
+
+    public static function setRequestTimeout(int $requestTimeout)
+    {
+        static::set(TransContext::class . '.requestTimeout', $requestTimeout);
+    }
+
     public static function getRetryInterval(): ?int
     {
         return static::get(TransContext::class . '.retryInterval');
@@ -57,9 +54,19 @@ trait TransOption
         static::set(TransContext::class . '.retryInterval', $retryInterval);
     }
 
+    public static function getRetryLimit(): ?int
+    {
+        return static::get(TransContext::class . '.retryLimit');
+    }
+
+    public static function setRetryLimit(int $retryLimit)
+    {
+        static::set(TransContext::class . '.retryLimit', $retryLimit);
+    }
+
     public static function getPassthroughHeaders(): array
     {
-        return static::get(TransContext::class . '.passthroughHeaders');
+        return static::get(TransContext::class . '.passthroughHeaders', []);
     }
 
     public static function setPassthroughHeaders(array $passthroughHeaders)

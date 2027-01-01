@@ -36,8 +36,17 @@ class Context implements ContextInterface
         return static::$nonCoContext;
     }
 
+    public static function destroy(string $id): void
+    {
+        if (static::isUseCoroutineExtension()) {
+            HyperfContext::destroy($id);
+            return;
+        }
 
-    private static function isUseCoroutineExtension(): bool
+        unset(static::$nonCoContext[$id]);
+    }
+
+    protected static function isUseCoroutineExtension(): bool
     {
         return extension_loaded('Swow') || extension_loaded('Swoole');
     }
