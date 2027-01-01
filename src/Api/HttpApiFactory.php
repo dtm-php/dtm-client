@@ -26,11 +26,11 @@ class HttpApiFactory
         $defaultOptions = [
             'base_uri' => $baseUri,
             'http_errors' => false,
-            'timeout' => 10,
         ];
 
+        // 禁用 HandlerStackFactory 默认的 RetryMiddleware，避免 HTTP 层隐式重发非幂等分支请求
         if (! isset($options['handler']) && class_exists(HandlerStackFactory::class) && (extension_loaded('swoole') || extension_loaded('swow'))) {
-            $defaultOptions['handler'] = (new HandlerStackFactory())->create();
+            $defaultOptions['handler'] = (new HandlerStackFactory())->create([], ['retry' => null]);
         }
 
         $client = new Client(array_merge($defaultOptions, $options));

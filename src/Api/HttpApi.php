@@ -204,10 +204,14 @@ class HttpApi implements ApiInterface
             return $server;
         }
         $parsed = parse_url($server);
-        if (isset($parsed['port'])) {
+        if (! is_array($parsed) || ! isset($parsed['host']) || isset($parsed['port'])) {
             return $server;
         }
-        return $server . ':' . $port;
+        $scheme = $parsed['scheme'] ?? $defaultScheme;
+        $userInfo = isset($parsed['user']) ? $parsed['user'] . (isset($parsed['pass']) ? ':' . $parsed['pass'] : '') . '@' : '';
+        $path = $parsed['path'] ?? '';
+        $query = isset($parsed['query']) ? '?' . $parsed['query'] : '';
+        return sprintf('%s://%s%s:%s%s%s', $scheme, $userInfo, $parsed['host'], $port, $path, $query);
     }
 
     protected function buildDtmBaseUrl(): string

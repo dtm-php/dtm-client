@@ -59,7 +59,7 @@ class Result
     public static function isSuccess(ResponseInterface|array $response): bool
     {
         if (is_array($response)) {
-            return isset($response['result']) && ! isset($response['error']);
+            return array_key_exists('result', $response) && ! isset($response['error']);
         }
         if ($response->getStatusCode() !== self::SUCCESS_STATUS) {
             return false;
@@ -97,11 +97,17 @@ class Result
     }
 
     /**
-     * 安全读取可回卷的响应流；若流不可 seek 则返回 null，避免消费不可重读的流式响应。
+     * 安全读取可重复读取的响应流：
+     * - Hyperf SwooleStream 的 isSeekable() 恒为 false，但 getContents() 直接返回内存字符串且不消费流；
+     * - 其余可 seek 流通过 rewind + getContents + rewind 读取；
+     * - 真正不可 seek 的流式响应返回 null，避免提前消费。
      */
     protected static function getBodyContents(ResponseInterface $response): ?string
     {
         $stream = $response->getBody();
+        if (class_exists(\Hyperf\HttpMessage\Stream\SwooleStream::class) && $stream instanceof \Hyperf\HttpMessage\Stream\SwooleStream) {
+            return $stream->getContents();
+        }
         if (! $stream->isSeekable()) {
             return null;
         }
