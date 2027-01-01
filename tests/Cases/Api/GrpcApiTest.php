@@ -99,6 +99,25 @@ class GrpcApiTest extends AbstractTestCase
         $grpcApi->transRequestBranch($rb);
     }
 
+    public function testGrpcClientThrowsOnNonOkGlobalCallStatus()
+    {
+        $client = new class('127.0.0.1:36790') extends \DtmClient\Grpc\GrpcClient {
+            protected function _simpleRequest(
+                string $method,
+                \Google\Protobuf\Internal\Message $argument,
+                $deserialize,
+                array $metadata = [],
+                array $options = []
+            ) {
+                return ['storage: NotFound', StatusCode::NOT_FOUND, null];
+            }
+        };
+
+        $this->expectException(\DtmClient\Exception\RequestException::class);
+        $this->expectExceptionMessage('storage: NotFound');
+        $client->transCallDtm(new DtmRequest(), 'abort');
+    }
+
     protected function createGrpcApi(): GrpcApi
     {
         $container = $this->createContainer();

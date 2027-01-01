@@ -44,10 +44,12 @@ class SagaTest extends AbstractTestCase
             ->add('action2', 'comp2', ['k' => 2]);
         $this->assertCount(2, TransContext::getSteps());
 
-        // 同协程连续初始化第二个 Saga，前序步骤与载荷必须被清空
+        // 同协程连续初始化第二个 Saga，前序步骤、载荷与 dtm 必须被清空
+        TransContext::setDtm('127.0.0.1:36790');
         $saga->init('gid-2');
         $saga->add('action3', 'comp3', ['k' => 3]);
         $this->assertSame('gid-2', TransContext::getGid());
+        $this->assertNull(TransContext::getDtm());
         $this->assertSame([['action' => 'action3', 'compensate' => 'comp3']], TransContext::getSteps());
         $this->assertSame([json_encode(['k' => 3])], TransContext::getPayloads());
     }

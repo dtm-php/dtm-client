@@ -129,6 +129,24 @@ class HttpApiTest extends AbstractTestCase
         $nonSeekResp->shouldReceive('getStatusCode')->andReturn(200);
         $nonSeekResp->shouldReceive('getBody')->andReturn($stream);
         $this->assertTrue(\DtmClient\Constants\Result::isSuccess($nonSeekResp));
+
+        // Hyperf SwooleStream 虽 isSeekable()=false，但内存可读且不消费流，必须精准识别 FAILURE / ONGOING
+        $swooleFailure = (new \Hyperf\HttpMessage\Server\Response())
+            ->withStatus(200)
+            ->withBody(new \Hyperf\HttpMessage\Stream\SwooleStream('{"dtm_result":"FAILURE"}'));
+        $this->assertTrue(\DtmClient\Constants\Result::isFailure($swooleFailure));
+        $this->assertFalse(\DtmClient\Constants\Result::isSuccess($swooleFailure));
+        // 读取后流内容保持完整不被消费
+        $this->assertSame('{"dtm_result":"FAILURE"}', (string) $swooleFailure->getBody());
+
+        $swooleOngoing = (new \Hyperf\HttpMessage\Server\Response())
+            ->withStatus(200)
+            ->withBody(new \Hyperf\HttpMessage\Stream\SwooleStream('{"dtm_result":"ONGOING"}'));
+        $this->assertTrue(\DtmClient\Constants\Result::isOngoing($swooleOngoing));
+
+        // 带路径的 server 地址应在 host 后插入 port 而非 path 后
+        $this->assertSame('https://dtm.example.com:36789/prefix', HttpApi::buildBaseUri('https://dtm.example.com/prefix', 36789));
+        $this->assertSame('https://dtm.example.com:8443/prefix', HttpApi::buildBaseUri('https://dtm.example.com:8443/prefix', 36789));
     }
 
     protected function createHttpApi(array $responses, string $server = '127.0.0.1', int $port = 36789, array &$history = []): HttpApi

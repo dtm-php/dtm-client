@@ -199,6 +199,7 @@ class XATest extends AbstractTestCase
     {
         $special = new MySqlDBSpecial();
         $this->assertSame("XA start 'gid_1-01'", $special->getXaSQL('start', 'gid_1-01'));
+        $this->assertSame("XA start 'svc:order@2026/01-01'", $special->getXaSQL('start', 'svc:order@2026/01-01'));
         $this->assertSame("XA rollback 'gid_1-01'", $special->getXaSQL('abort', 'gid_1-01'));
 
         $this->expectException(InvalidArgumentException::class);

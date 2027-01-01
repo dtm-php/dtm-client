@@ -12,6 +12,7 @@ use DtmClient\Barrier;
 use DtmClient\Constants\Protocol;
 use DtmClient\Constants\Result;
 use DtmClient\Exception\FailureException;
+use DtmClient\Exception\OngoingException;
 use DtmClient\Exception\OngingException;
 use DtmClient\Middleware\DtmMiddleware;
 use FastRoute\Dispatcher;
@@ -137,10 +138,17 @@ class DtmMiddlewareTest extends AbstractTestCase
 
         $barrierOngoing = Mockery::mock(Barrier::class);
         $barrierOngoing->shouldReceive('barrierFrom')->once();
-        $barrierOngoing->shouldReceive('call')->once()->andThrow(new OngingException());
+        $barrierOngoing->shouldReceive('call')->once()->andThrow(new OngoingException());
         $respOngoing = $this->runMiddleware($barrierOngoing, fn () => new Psr7Response(), null, 'application/grpc');
         $this->assertSame(200, $respOngoing->getStatusCode());
         $this->assertSame((string) StatusCode::FAILED_PRECONDITION, $respOngoing->getTrailer('grpc-status'));
+
+        // HTTP 下直接抛出拼写正确的 OngoingException 也应返回 425 而非 500
+        $barrierOngoingHttp = Mockery::mock(Barrier::class);
+        $barrierOngoingHttp->shouldReceive('barrierFrom')->once();
+        $barrierOngoingHttp->shouldReceive('call')->once()->andThrow(new OngoingException());
+        $respOngoingHttp = $this->runMiddleware($barrierOngoingHttp, fn () => new Psr7Response());
+        $this->assertSame(425, $respOngoingHttp->getStatusCode());
     }
 
     protected function runMiddleware(Barrier $barrier, callable $handlerCallback, ?StdoutLoggerInterface $logger = null, string $contentType = 'application/json'): ResponseInterface
