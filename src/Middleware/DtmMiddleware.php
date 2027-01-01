@@ -13,13 +13,12 @@ use DtmClient\Barrier;
 use DtmClient\Constants\Protocol;
 use DtmClient\Constants\Result;
 use DtmClient\Exception\FailureException;
-use DtmClient\Exception\OngingException;
+use DtmClient\Exception\OngoingException;
 use DtmClient\Exception\RuntimeException;
 use Hyperf\Contract\ConfigInterface;
 use Hyperf\Contract\StdoutLoggerInterface;
 use Hyperf\Di\Annotation\AnnotationCollector;
 use Hyperf\Grpc\StatusCode;
-use Hyperf\HttpMessage\Server\Response as Psr7Response;
 use Hyperf\HttpMessage\Stream\SwooleStream;
 use Hyperf\HttpServer\Router\Dispatched;
 use Psr\Http\Message\ResponseInterface;
@@ -31,13 +30,13 @@ class DtmMiddleware implements MiddlewareInterface
 {
     protected Barrier $barrier;
 
-    protected Psr7Response $response;
+    protected ResponseInterface $response;
 
     protected ConfigInterface $config;
 
     protected StdoutLoggerInterface $logger;
 
-    public function __construct(Barrier $barrier, Psr7Response $response, ConfigInterface $config, StdoutLoggerInterface $logger)
+    public function __construct(Barrier $barrier, ResponseInterface $response, ConfigInterface $config, StdoutLoggerInterface $logger)
     {
         $this->barrier = $barrier;
         $this->response = $response;
@@ -149,16 +148,14 @@ class DtmMiddleware implements MiddlewareInterface
             }
             $response = $response->withStatus(Result::SUCCESS_STATUS);
             if ($isGrpc) {
-                return $response
-                    ->withTrailer('grpc-status', (string) StatusCode::OK)
-                    ->withTrailer('grpc-message', 'ok');
+                return $this->withGrpcTrailer($response, StatusCode::OK, 'ok');
             }
             return $response
                 ->withAddedHeader('Content-Type', 'application/json')
                 ->withBody(new SwooleStream(json_encode(['dtm_result' => Result::SUCCESS])));
-        } catch (OngingException $ongingException) {
-            // 对齐官方 dtmgrpc：Ongoing 对应 gRPC FailedPrecondition (9)
-            return $this->buildErrorResponse($response, $isGrpc, $ongingException->getCode(), $ongingException->getMessage(), StatusCode::FAILED_PRECONDITION);
+        } catch (OngoingException $ongoingException) {
+            // 对齐官方 dtmgrpc：Ongoing 对应 gRPC FailedPrecondition (9)（同时捕获继承自此类的旧 OngingException）
+            return $this->buildErrorResponse($response, $isGrpc, $ongoingException->getCode(), $ongoingException->getMessage(), StatusCode::FAILED_PRECONDITION);
         } catch (FailureException $failureException) {
             // 对齐官方 dtmgrpc：Failure 对应 gRPC Aborted (10)
             return $this->buildErrorResponse($response, $isGrpc, $failureException->getCode(), $failureException->getMessage(), StatusCode::ABORTED);
@@ -169,19 +166,26 @@ class DtmMiddleware implements MiddlewareInterface
         }
     }
 
-    protected function buildErrorResponse(Psr7Response $response, bool $isGrpc, int $httpStatus, string $message, int $grpcStatus): ResponseInterface
+    protected function buildErrorResponse(ResponseInterface $response, bool $isGrpc, int $httpStatus, string $message, int $grpcStatus): ResponseInterface
     {
         if ($isGrpc) {
-            return $response
-                ->withStatus(200)
-                ->withTrailer('grpc-status', (string) $grpcStatus)
-                ->withTrailer('grpc-message', $message);
+            return $this->withGrpcTrailer($response->withStatus(200), $grpcStatus, $message);
         }
 
         return $response
             ->withStatus($httpStatus)
             ->withAddedHeader('Content-Type', 'application/json')
             ->withBody(new SwooleStream(json_encode(['error' => $message], JSON_UNESCAPED_UNICODE)));
+    }
+
+    protected function withGrpcTrailer(ResponseInterface $response, int $grpcStatus, string $message): ResponseInterface
+    {
+        if (method_exists($response, 'withTrailer')) {
+            return $response
+                ->withTrailer('grpc-status', (string) $grpcStatus)
+                ->withTrailer('grpc-message', $message);
+        }
+        return $response;
     }
 
     protected function isGRPC(?ServerRequestInterface $request = null): bool

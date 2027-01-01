@@ -17,8 +17,13 @@ use DtmClient\DBSpecial\DBSpecialFactory;
 use DtmClient\DBSpecial\DBSpecialInterface;
 use DtmClient\DbTransaction\DBTransactionInterface;
 use DtmClient\DbTransaction\HyperfDbTransaction;
+use DtmClient\Factory\DbBarrierFactory;
+use DtmClient\Factory\DtmImpFactory;
+use DtmClient\Factory\DtmMiddlewareFactory;
+use DtmClient\Factory\MySqlBarrierFactory;
 use DtmClient\Grpc\GrpcClientManager;
 use DtmClient\Grpc\GrpcClientManagerFactory;
+use DtmClient\Middleware\DtmMiddleware;
 
 class ConfigProvider
 {
@@ -41,6 +46,10 @@ class ConfigProvider
                 DBTransactionInterface::class => HyperfDbTransaction::class,
                 DBSpecialInterface::class => DBSpecialFactory::class,
                 DatabaseConfigInterface::class => HyperfDatabaseConfig::class,
+                MySqlBarrier::class => MySqlBarrierFactory::class,
+                DbBarrier::class => DbBarrierFactory::class,
+                DtmImp::class => DtmImpFactory::class,
+                DtmMiddleware::class => DtmMiddlewareFactory::class,
             ],
             'commands' => [
             ],
